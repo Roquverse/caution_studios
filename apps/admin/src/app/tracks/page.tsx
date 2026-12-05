@@ -178,8 +178,8 @@ export default function AdminTracksPage() {
   const [editingTrack, setEditingTrack] = useState<BeatTrack | null>(null);
   const [editProducerName, setEditProducerName] = useState<string>('');
   const [editIsFreeTrack, setEditIsFreeTrack] = useState<boolean>(false);
-  const [editPremiumPriceNgn, setEditPremiumPriceNgn] = useState<number>(50000);
-  const [editExclusivePriceNgn, setEditExclusivePriceNgn] = useState<number>(200000);
+  const [editPremiumPriceNgn, setEditPremiumPriceNgn] = useState<number>(30000);
+  const [editExclusivePriceNgn, setEditExclusivePriceNgn] = useState<number>(100000);
   const [editSaving, setEditSaving] = useState(false);
 
   // Dynamic Genres fetched from API
@@ -403,8 +403,8 @@ export default function AdminTracksPage() {
       setUploadStep('Publishing track to master catalog...');
       setUploadProgress(100);
 
-      const finalPremium = isFreeTrack ? 0 : (typeof premiumPrice === 'number' && premiumPrice > 0 ? premiumPrice : 50000);
-      const finalExclusive = isFreeTrack ? 0 : (typeof exclusivePrice === 'number' && exclusivePrice > 0 ? exclusivePrice : 200000);
+      const finalPremium = isFreeTrack ? 0 : (typeof premiumPrice === 'number' && premiumPrice > 0 ? premiumPrice : 30000);
+      const finalExclusive = isFreeTrack ? 0 : (typeof exclusivePrice === 'number' && exclusivePrice > 0 ? exclusivePrice : 100000);
 
       const tagsList = tags.trim() ? tags.split(',').map((t) => t.trim()).filter(Boolean) : ['Instrumental'];
       if (isFreeTrack) {
@@ -656,8 +656,8 @@ export default function AdminTracksPage() {
 
     const prem = track.licenses?.find((l) => l.type === 'premium');
     const excl = track.licenses?.find((l) => l.type === 'exclusive');
-    const premStr = prem?.price_cents ? `₦${(prem.price_cents / 100).toLocaleString('en-NG')}` : '₦50,000';
-    const exclStr = excl?.price_cents ? `₦${(excl.price_cents / 100).toLocaleString('en-NG')}` : '₦200,000';
+    const premStr = prem?.price_cents ? `₦${(prem.price_cents / 100).toLocaleString('en-NG')}` : '₦30,000';
+    const exclStr = excl?.price_cents ? `₦${(excl.price_cents / 100).toLocaleString('en-NG')}` : '₦100,000';
     return (
       <div className="space-y-0.5 text-[11px]">
         <div className="text-zinc-200"><span className="text-zinc-500 font-sans">Prem:</span> {premStr}</div>
@@ -1083,8 +1083,8 @@ export default function AdminTracksPage() {
                                 setEditIsFreeTrack(isFree);
                                 const premLic = track.licenses?.find((l) => l.type === 'premium');
                                 const exclLic = track.licenses?.find((l) => l.type === 'exclusive');
-                                setEditPremiumPriceNgn(premLic?.price_cents && !isFree ? premLic.price_cents / 100 : 50000);
-                                setEditExclusivePriceNgn(exclLic?.price_cents && !isFree ? exclLic.price_cents / 100 : 200000);
+                                setEditPremiumPriceNgn(premLic?.price_cents && !isFree ? premLic.price_cents / 100 : 30000);
+                                setEditExclusivePriceNgn(exclLic?.price_cents && !isFree ? exclLic.price_cents / 100 : 100000);
                               }}
                               className="p-2 rounded-xl text-gray-400 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
                               title="Edit track"
@@ -1434,7 +1434,7 @@ export default function AdminTracksPage() {
                         step="1000"
                         value={premiumPrice}
                         onChange={(e) => setPremiumPrice(e.target.value === '' ? '' : parseFloat(e.target.value))}
-                        placeholder="50000"
+                        placeholder="30000"
                         className="w-full text-xs rounded-xl border border-white/[0.06] p-2 bg-[#16181d] text-white font-mono placeholder:text-gray-500 focus:outline-none focus:border-[#e53935]/60"
                       />
                     </div>
@@ -1445,7 +1445,7 @@ export default function AdminTracksPage() {
                         step="5000"
                         value={exclusivePrice}
                         onChange={(e) => setExclusivePrice(e.target.value === '' ? '' : parseFloat(e.target.value))}
-                        placeholder="200000"
+                        placeholder="100000"
                         className="w-full text-xs rounded-xl border border-white/[0.06] p-2 bg-[#16181d] text-white font-mono placeholder:text-gray-500 focus:outline-none focus:border-[#e53935]/60"
                       />
                     </div>
@@ -1609,7 +1609,7 @@ export default function AdminTracksPage() {
                         value={editPremiumPriceNgn}
                         onChange={(e) => setEditPremiumPriceNgn(Number(e.target.value))}
                         className="w-full text-xs rounded-xl border border-white/[0.06] pl-7 p-2 bg-[#16181d] text-white font-mono focus:outline-none focus:border-[#e53935]/60"
-                        placeholder="50000"
+                        placeholder="30000"
                       />
                     </div>
                   </div>
@@ -1626,7 +1626,7 @@ export default function AdminTracksPage() {
                         value={editExclusivePriceNgn}
                         onChange={(e) => setEditExclusivePriceNgn(Number(e.target.value))}
                         className="w-full text-xs rounded-xl border border-white/[0.06] pl-7 p-2 bg-[#16181d] text-white font-mono focus:outline-none focus:border-[#e53935]/60"
-                        placeholder="200000"
+                        placeholder="100000"
                       />
                     </div>
                   </div>

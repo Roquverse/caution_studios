@@ -151,8 +151,8 @@ export async function PATCH(
         { beat_id: params.id, type: 'exclusive', price_cents: 1, enabled: false }
       ], { onConflict: 'beat_id,type' });
     } else if (hasFreeFlag && !isFree) {
-      const premPrice = Number(body.premiumPrice) || 5000000;
-      const exclPrice = Number(body.exclusivePrice) || 20000000;
+      const premPrice = Number(body.premiumPrice) || 3000000;
+      const exclPrice = Number(body.exclusivePrice) || 10000000;
       await supabase.from('beat_licenses').upsert([
         { beat_id: params.id, type: 'basic', price_cents: 1, enabled: false },
         { beat_id: params.id, type: 'premium', price_cents: premPrice, enabled: true },

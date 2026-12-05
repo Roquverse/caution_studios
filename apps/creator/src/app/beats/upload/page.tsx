@@ -36,8 +36,8 @@ export default function BeatUploadPage() {
   const [musicalKey, setMusicalKey] = useState('F Minor');
   const [tags, setTags] = useState('Burnaboy, Asake, Wizkid, Summer');
   const [priceBasic, setPriceBasic] = useState('0');
-  const [pricePremium, setPricePremium] = useState('50000');
-  const [priceExclusive, setPriceExclusive] = useState('200000');
+  const [pricePremium, setPricePremium] = useState('30000');
+  const [priceExclusive, setPriceExclusive] = useState('100000');
   const [enableFreeStreaming, setEnableFreeStreaming] = useState(true);
   const [isFreeBeat, setIsFreeBeat] = useState(false);
 
@@ -589,7 +589,7 @@ export default function BeatUploadPage() {
                     <span className="absolute left-3 text-xs text-zinc-400 font-mono pointer-events-none">₦</span>
                     <input
                       type="number"
-                      min="50000"
+                      min="30000"
                       value={priceExclusive}
                       onChange={(e) => setPriceExclusive(e.target.value)}
                       className="w-full bg-zinc-900 border border-zinc-800 rounded-md py-1.5 pl-7 pr-8 text-xs text-purple-200 font-mono font-bold focus:outline-none focus:border-zinc-700"

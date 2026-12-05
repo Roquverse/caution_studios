@@ -2046,7 +2046,7 @@ export function UserPortalClient({ initialBeats, initialProducers }: UserPortalC
                             }}
                             className="px-3.5 py-1 rounded-full text-xs font-bold font-mono bg-[#e53935] hover:bg-[#d32f2f] text-white transition-colors cursor-pointer"
                           >
-                            ₦{(track.premiumPriceNgn || track.priceNgn || 50000).toLocaleString()}
+                            ₦{(track.premiumPriceNgn || track.priceNgn || 30000).toLocaleString()}
                           </button>
                         )}
                       </div>

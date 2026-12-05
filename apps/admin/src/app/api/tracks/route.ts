@@ -122,9 +122,9 @@ export async function POST(req: NextRequest) {
       bodyData.isFreeBeat === true ||
       bodyData.isFreeBeat === 'true';
 
-    // Pricing (in kobo / cents: ₦15,000 = 1500000, ₦50,000 = 5000000, ₦200,000 = 20000000)
-    const premiumPrice = isFreeBeat ? 0 : (parseInt(bodyData.premiumPrice as string, 10) || 5000000);
-    const exclusivePrice = isFreeBeat ? 0 : (parseInt(bodyData.exclusivePrice as string, 10) || 20000000);
+    // Pricing (in kobo / cents: ₦15,000 = 1500000, ₦30,000 = 3000000, ₦100,000 = 10000000)
+    const premiumPrice = isFreeBeat ? 0 : (parseInt(bodyData.premiumPrice as string, 10) || 3000000);
+    const exclusivePrice = isFreeBeat ? 0 : (parseInt(bodyData.exclusivePrice as string, 10) || 10000000);
 
     // Moods and Tags
     const moods = Array.isArray(bodyData.moods)
