@@ -1,5 +1,7 @@
 import type { Metadata } from 'next';
 import './globals.css';
+import { isAppSubscriptionExpired } from '@caution/types';
+import { AppSubscriptionExpiredScreen } from '@caution/ui';
 
 export const metadata: Metadata = {
   title: 'Caution Studio Auth | Creator Sign In & Registration',
@@ -27,7 +29,11 @@ export default function RootLayout({
         />
       </head>
       <body className="min-h-screen bg-[#07090D] text-white selection:bg-[#04564f] selection:text-white">
-        {children}
+        {isAppSubscriptionExpired() ? (
+          <AppSubscriptionExpiredScreen appName="Auth Portal" />
+        ) : (
+          children
+        )}
       </body>
     </html>
   );

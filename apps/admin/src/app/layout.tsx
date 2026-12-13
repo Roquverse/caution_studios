@@ -1,5 +1,7 @@
 import type { Metadata } from 'next';
 import './globals.css';
+import { isAppSubscriptionExpired } from '@caution/types';
+import { AppSubscriptionExpiredScreen } from '@caution/ui';
 
 export const metadata: Metadata = {
   title: 'Caution Studio | Admin Dashboard',
@@ -27,7 +29,11 @@ export default function RootLayout({
         />
       </head>
       <body className="min-h-screen bg-[#0d0e12] text-gray-100 selection:bg-[#e53935] selection:text-white antialiased">
-        {children}
+        {isAppSubscriptionExpired() ? (
+          <AppSubscriptionExpiredScreen appName="Admin Console" />
+        ) : (
+          children
+        )}
       </body>
     </html>
   );
