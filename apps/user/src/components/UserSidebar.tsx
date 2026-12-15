@@ -13,6 +13,7 @@ import {
   Heart,
   Clock,
   Sliders,
+  Mic,
   Megaphone,
   Settings,
   ChevronDown,
@@ -107,6 +108,7 @@ export function UserSidebar({
   ];
 
   const creatorItems = [
+    { id: 'studio', label: 'Studio', icon: Mic, href: '/studio', badge: 'DAW' },
     { id: 'promote', label: 'Promote Music', icon: Megaphone, href: '/promote', badge: 'ADS' },
     { id: 'settings', label: 'Settings', icon: Settings, href: '/settings' }
   ];
@@ -253,7 +255,7 @@ export function UserSidebar({
       </div>
 
       {/* Creator / Studio & Bottom Profile */}
-      <div className="pt-4 border-t border-white/[0.06] space-y-3">
+      <div className="pt-4 pb-20 border-t border-white/[0.06] space-y-3">
         <button
           type="button"
           onClick={handleStudioClick}

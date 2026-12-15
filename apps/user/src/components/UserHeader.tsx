@@ -3,7 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Search, Upload, Menu, X } from 'lucide-react';
+import { Search, Upload, Menu, X, Mic } from 'lucide-react';
 import { UserDropdown } from './UserDropdown';
 
 export interface UserHeaderProps {
@@ -71,6 +71,14 @@ export function UserHeader({
 
       {/* Header Right Actions */}
       <div className="flex items-center gap-3 shrink-0">
+        <Link
+          href="/studio"
+          className="hidden sm:inline-flex items-center gap-1.5 h-9 px-4 rounded-full border border-white/15 bg-white/[0.04] hover:bg-white/[0.08] text-white text-xs font-bold transition-all"
+        >
+          <Mic className="h-3.5 w-3.5 text-[#e53935]" />
+          <span>Studio</span>
+        </Link>
+
         {/* Upload Button in Caution Red */}
         <a
           href="https://creator.cautionstudioz.com/beats/upload"

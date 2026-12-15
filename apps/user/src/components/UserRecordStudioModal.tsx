@@ -189,6 +189,22 @@ function audioBufferToWav(buffer: AudioBuffer): Blob {
   return new Blob([header, data.buffer], { type: 'audio/wav' });
 }
 
+function isMobileStudioDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  const touchMac = navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+  return /iPhone|iPad|iPod|Android/i.test(ua) || touchMac || window.innerWidth < 768;
+}
+
+// Buffers decoded in a context that is later closed are silent on Safari.
+function cloneAudioBuffer(ctx: BaseAudioContext, buffer: AudioBuffer): AudioBuffer {
+  const copy = ctx.createBuffer(buffer.numberOfChannels, buffer.length, buffer.sampleRate);
+  for (let c = 0; c < buffer.numberOfChannels; c++) {
+    copy.getChannelData(c).set(buffer.getChannelData(c));
+  }
+  return copy;
+}
+
 // Normalize vocal audio buffer so mobile & low-gain microphone takes are brought up to clean studio loudness
 function normalizeVocalBuffer(buffer: AudioBuffer, targetPeak = 0.82): AudioBuffer {
   let maxPeak = 0;
@@ -1765,12 +1781,23 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
     try {
       if (typeof window === 'undefined' || !navigator?.mediaDevices?.enumerateDevices) return;
       const devices = await navigator.mediaDevices.enumerateDevices();
+      const seen = new Set<string>();
       const mics = devices
         .filter((d) => d.kind === 'audioinput')
-        .map((d, idx) => ({
-          deviceId: d.deviceId || `mic-${idx}`,
-          label: d.label || (d.deviceId === 'default' ? 'Default Studio Microphone' : `Microphone ${idx + 1}`)
-        }));
+        .map((d, idx) => {
+          const deviceId = d.deviceId || (idx === 0 ? 'default' : '');
+          const label =
+            d.label?.trim() ||
+            (deviceId === 'default' || deviceId === ''
+              ? 'Default microphone'
+              : `Microphone ${idx + 1}`);
+          return { deviceId, label };
+        })
+        .filter((d) => {
+          if (!d.deviceId || seen.has(d.deviceId)) return false;
+          seen.add(d.deviceId);
+          return true;
+        });
       if (mics.length > 0) {
         setAvailableMics(mics);
       }
@@ -1790,6 +1817,22 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
       }
     } catch (_) {}
   }, []);
+
+  // iOS and Android hide external mic names until a permissioned getUserMedia call.
+  // Open the stream only long enough to unlock the device list, then release it.
+  const unlockMicrophones = useCallback(async () => {
+    if (typeof window === 'undefined' || !navigator?.mediaDevices?.getUserMedia) return;
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') return;
+    let stream: MediaStream | null = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (_) {
+      // Permission denied or no input. Still refresh so default entries stay visible.
+    } finally {
+      stream?.getTracks().forEach((t) => t.stop());
+      await refreshAudioDevices();
+    }
+  }, [refreshAudioDevices]);
 
   // Track initial preselected track ID so modal initialization works,
   // but user manual selections inside Track 01 are never forcibly overridden!
@@ -2396,6 +2439,8 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
     } else {
       ctx = new AudioCtx({ latencyHint: 'interactive' });
       playCtxRef.current = ctx;
+      // Buffers decoded against a closed context play back silent on mobile Safari.
+      vocalBuffersRef.current.clear();
     }
     dspGraphVersionRef.current = CURRENT_DSP_VERSION;
 
@@ -2718,6 +2763,12 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
       }
 
       el.muted = false;
+      // Routing the beat element into Web Audio, then closing that context after a take,
+      // permanently silences the element on iOS/Android. Play it natively on mobile.
+      if (isMobileStudioDevice()) {
+        el.volume = Math.max(0, Math.min(1, vol));
+        return null;
+      }
       const destBus = dspBeatBusRef.current || dspMasterGainRef.current;
 
       const existing = beatNodesRef.current;
@@ -2818,7 +2869,7 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
         arrBuf = await res.arrayBuffer();
       }
       if (arrBuf) {
-        const decoded = await ctx.decodeAudioData(arrBuf);
+        const decoded = await ctx.decodeAudioData(arrBuf.slice(0));
         if (decoded) {
           vocalBuffersRef.current.set(key, decoded);
           return decoded;
@@ -3505,32 +3556,34 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
       }
       await applyAudioOutputSinkId(audioOutputDevice);
 
-      // Detect mobile device
-      const isMobile =
-        typeof window !== 'undefined' &&
-        (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || window.innerWidth < 768);
+      const isMobile = isMobileStudioDevice();
 
       // Access User Microphone at native hardware sample rate (prevents sample-clock speed drift!)
       let stream: MediaStream;
+      const chosenMic =
+        audioInputDevice && audioInputDevice !== 'default' ? audioInputDevice : '';
+      const baseMic: MediaTrackConstraints = {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false
+      };
       try {
-        const devConstraint =
-          audioInputDevice && audioInputDevice !== 'default' ? { deviceId: { ideal: audioInputDevice } } : {};
-
-        // Raw studio recording constraints:
-        // Disabling echoCancellation & autoGainControl prevents mobile phones (iOS & Android)
-        // from engaging low-quality telephone voice mode, preventing mic ducking and keeping playback on the main loudspeakers!
+        // `exact` is required for USB / interface mics. `ideal` is ignored by mobile browsers.
+        // Avoid forcing sampleRate here — Android rejects the whole constraint set and falls back to the built-in mic.
         const micConstraints: MediaTrackConstraints = {
+          ...baseMic,
           channelCount: { ideal: 1 },
-          sampleRate: { ideal: 48000 },
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
-          ...devConstraint
+          ...(chosenMic ? { deviceId: { exact: chosenMic } } : {})
         };
-
         stream = await navigator.mediaDevices.getUserMedia({ audio: micConstraints });
       } catch (err1) {
         console.warn('Studio audio constraints fallback to standard audio:', err1);
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: chosenMic ? { ...baseMic, deviceId: { ideal: chosenMic } } : baseMic
+          });
+        } catch (errMid) {
+          console.warn('Studio mic ideal constraint failed:', errMid);
         try {
           stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         } catch (err2) {
@@ -3540,8 +3593,10 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
           setIsRecording(false);
           return;
         }
+        }
       }
       micStreamRef.current = stream;
+      void refreshAudioDevices();
 
       // Side-branch Web Audio Analyser ONLY for visual waveform & VU meter
       // (Recording directly from hardware `stream` keeps 100% exact 1.0x sample clock alignment with the beat!)
@@ -3617,16 +3672,18 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
           audioContextRef.current = null;
         }
 
-        // Close and reset playback AudioContext so iOS releases telephony earpiece mode!
-        if (playCtxRef.current) {
+        // Closing the playback context on desktop orphans the beat element and the next
+        // play is silent. On mobile the beat stays on the HTML audio element, so the
+        // context can close and iOS leaves the earpiece route.
+        if (isMobileStudioDevice() && playCtxRef.current) {
           try {
             playCtxRef.current.close();
           } catch (_) {}
           playCtxRef.current = null;
+          vocalNodesRef.current.clear();
+          beatNodesRef.current = null;
+          dspGraphVersionRef.current = 0;
         }
-        vocalNodesRef.current.clear();
-        beatNodesRef.current = null;
-        dspGraphVersionRef.current = 0;
 
         const rawBlob = new Blob(recordedChunksRef.current, {
           type: supportedMime || 'audio/webm'
@@ -3647,7 +3704,6 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
         let finalStartTimeSec = Number(beatStart.toFixed(3));
         let finalPlaybackRate = 1.0;
         let finalBlob: Blob = rawBlob;
-        let finalBuffer: AudioBuffer | null = null;
         let updatedClips: StudioVocalClipSegment[] = [];
         let updatedUndoStack: StudioVocalUndoSnapshot[] = prevTrack.undoStack ? [...prevTrack.undoStack] : [];
 
@@ -3656,7 +3712,7 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
           if (AudioCtx) {
             const tempCtx = new AudioCtx();
             const rawBuf = await rawBlob.arrayBuffer();
-            const rawDecoded = await tempCtx.decodeAudioData(rawBuf);
+            const rawDecoded = await tempCtx.decodeAudioData(rawBuf.slice(0));
             const newDecoded = normalizeVocalBuffer(rawDecoded);
             if (newDecoded && newDecoded.duration > 0.2 && Number.isFinite(newDecoded.duration)) {
               const trueSampleDuration = Number(newDecoded.duration.toFixed(3));
@@ -3726,7 +3782,6 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
                 finalStartTimeSec = mergedStartSec;
                 finalDurationSeconds = mergedDurationSec;
                 finalPlaybackRate = 1.0; // Both existing and new takes are time-aligned at 1.0x in the composite WAV
-                finalBuffer = mergedBuffer;
 
                 // 3. Split/trim existing clip segments around `[newStart, newEnd]` and insert the new take segment
                 const newStart = Number(beatStart.toFixed(3));
@@ -3783,7 +3838,6 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
                 finalDurationSeconds = trueSampleDuration;
                 finalStartTimeSec = Number(beatStart.toFixed(3));
                 finalPlaybackRate = autoCalibratedRate;
-                finalBuffer = newDecoded;
                 const newTimelineDur = Number((trueSampleDuration / autoCalibratedRate).toFixed(3));
                 updatedClips = [
                   {
@@ -3803,18 +3857,9 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
 
         const objectUrl = URL.createObjectURL(finalBlob);
 
-        // Cache the newly recorded AudioBuffer with its content-based key
-        if (finalBuffer) {
-          const trackSnap: StudioVocalTrack = {
-            ...armedTrack,
-            id: armedTrack.id,
-            vocalBlob: finalBlob,
-            vocalUrl: objectUrl,
-            durationSeconds: finalDurationSeconds
-          };
-          const cacheKey = getTrackBufferKey(trackSnap);
-          vocalBuffersRef.current.set(cacheKey, finalBuffer);
-        }
+        // Do not cache the buffer from the temporary decode context.
+        // Mobile Safari plays those buffers back as silence once that context closes.
+        // Playback decodes the WAV blob inside the live playback context instead.
 
         // Assign composite or newly recorded WAV take into the armed track
         setVocalTracks((prev) => {
@@ -3924,38 +3969,28 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
       recBeatEndSecRef.current = recordingSecondsRef.current;
     }
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      // requestData() plus stopping the mic before onstop drops the take on iOS and Android.
+      // onstop releases the tracks after the final chunk is captured.
       try {
-        if (typeof mediaRecorderRef.current.requestData === 'function') {
-          mediaRecorderRef.current.requestData();
-        }
+        mediaRecorderRef.current.stop();
       } catch (_) {}
-      mediaRecorderRef.current.stop();
-    }
-
-    // Safely stop microphone hardware tracks immediately
-    if (micStreamRef.current) {
+    } else if (micStreamRef.current) {
       micStreamRef.current.getTracks().forEach((t) => t.stop());
       micStreamRef.current = null;
     }
 
-    // Close recording AudioContext so mobile OS exits microphone session
-    if (audioContextRef.current) {
-      try {
-        audioContextRef.current.close();
-      } catch (_) {}
-      audioContextRef.current = null;
-    }
+    // Leave the recording context and mic tracks alive until MediaRecorder fires onstop.
+    // Closing them here cuts the take off before the last chunk is written.
 
-    // Close and reset playback AudioContext so iOS releases telephony earpiece mode!
-    if (playCtxRef.current) {
+    if (isMobileStudioDevice() && playCtxRef.current) {
       try {
         playCtxRef.current.close();
       } catch (_) {}
       playCtxRef.current = null;
+      vocalNodesRef.current.clear();
+      beatNodesRef.current = null;
+      dspGraphVersionRef.current = 0;
     }
-    vocalNodesRef.current.clear();
-    beatNodesRef.current = null;
-    dspGraphVersionRef.current = 0;
 
     if (beatAudioRef.current) {
       beatAudioRef.current.pause();
@@ -6772,9 +6807,15 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
                           <div className="flex items-center gap-1 min-w-0 flex-1">
                             <Mic className="h-3 w-3 text-[#4fc1b5] shrink-0" />
                             <select
-                              value={audioInputDevice}
+                              value={availableMics.some((m) => m.deviceId === audioInputDevice) ? audioInputDevice : (availableMics[0]?.deviceId || 'default')}
+                              onPointerDown={() => {
+                                void unlockMicrophones();
+                              }}
+                              onFocus={() => {
+                                void unlockMicrophones();
+                              }}
                               onChange={(e) => setAudioInputDevice(e.target.value)}
-                              title="Select Microphone Input"
+                              title="Select microphone. Tap to refresh USB and Bluetooth inputs."
                               className="w-full min-w-0 bg-transparent text-[10px] font-medium text-[#d8dae0] focus:outline-none truncate cursor-pointer"
                             >
                               {availableMics.map((m) => (

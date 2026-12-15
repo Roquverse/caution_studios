@@ -2617,17 +2617,15 @@ export function UserPortalClient({ initialBeats, initialProducers }: UserPortalC
               <SkipForward className="h-4 w-4" />
             </button>
 
-            {isFreeBeat(currentTrack) && (
-              <button
-                type="button"
-                onClick={() => handleOpenRecordStudio(currentTrack)}
-                className="p-1.5 text-teal-400 hover:text-teal-300 transition-colors cursor-pointer"
-                aria-label="Open Record Studio DAW"
-                title="Record Studio (DAW)"
-              >
-                <Mic className="h-4 w-4 text-teal-400" />
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => handleOpenRecordStudio(currentTrack)}
+              className="p-1.5 text-[#e53935] hover:text-white transition-colors cursor-pointer"
+              aria-label="Open Studio"
+              title="Open Studio"
+            >
+              <Mic className="h-4 w-4" />
+            </button>
 
             <button
               type="button"

@@ -310,7 +310,7 @@ export default function StudioPageClient({
                 ) : (
                   <>
                     <Zap className="h-4 w-4" />
-                    <span>Unlock Studio with Caution Pro (₦30,000)</span>
+                    <span>Unlock Studio with Caution Pro (₦10,000)</span>
                   </>
                 )}
               </button>

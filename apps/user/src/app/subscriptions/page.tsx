@@ -979,7 +979,7 @@ export default function SubscriptionsPage() {
                 2. Or test Caution {pendingTier === 'pro' ? 'Pro' : 'Plus'} right now:
               </div>
               <p className="text-[11px] text-gray-400">
-                You can activate Caution {pendingTier === 'pro' ? 'Pro (₦30,000)' : 'Plus (₦3,000)'} in test mode to verify all features and unlock the Studio immediately:
+                You can activate Caution {pendingTier === 'pro' ? 'Pro (₦10,000)' : 'Plus (₦3,000)'} in test mode to verify all features and unlock the Studio immediately:
               </p>
               <button
                 type="button"
