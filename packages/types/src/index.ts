@@ -306,20 +306,3 @@ export interface SubscriptionPlan {
   coverage: string[];
 }
 
-/**
- * Global Platform Subscription Lock
- * Set APP_SUBSCRIPTION_EXPIRED = false (or set env APP_SUBSCRIPTION_EXPIRED=false)
- * once payment is completed to unlock all Caution Studio apps and routes.
- */
-export const APP_SUBSCRIPTION_EXPIRED = true;
-
-export function isAppSubscriptionExpired(): boolean {
-  const envOverride =
-    typeof process !== 'undefined'
-      ? process.env.APP_SUBSCRIPTION_EXPIRED ?? process.env.NEXT_PUBLIC_APP_SUBSCRIPTION_EXPIRED
-      : undefined;
-  if (envOverride === 'false' || envOverride === '0') return false;
-  if (envOverride === 'true' || envOverride === '1') return true;
-  return APP_SUBSCRIPTION_EXPIRED;
-}
-

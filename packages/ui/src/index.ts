@@ -21,7 +21,6 @@ export * from './components/FAQSection';
 export * from './components/CtaBanner';
 export * from './components/StatsCard';
 export * from './components/LicenseCertificateModal';
-export * from './components/AppSubscriptionExpiredScreen';
 
 // Utilities
 export * from './utils/cn';

@@ -1,7 +1,5 @@
 import type { Metadata } from 'next';
 import './globals.css';
-import { isAppSubscriptionExpired } from '@caution/types';
-import { AppSubscriptionExpiredScreen } from '@caution/ui';
 import { UserAuthGuard } from '../components/UserAuthGuard';
 import { AudioPlayerProvider } from '../context/AudioPlayerContext';
 
@@ -31,15 +29,11 @@ export default function RootLayout({
         />
       </head>
       <body className="min-h-screen bg-[#111214] text-[#eceef2] selection:bg-[#e53935] selection:text-white">
-        {isAppSubscriptionExpired() ? (
-          <AppSubscriptionExpiredScreen appName="Artist & Listener App" />
-        ) : (
-          <UserAuthGuard>
-            <AudioPlayerProvider>
-              {children}
-            </AudioPlayerProvider>
-          </UserAuthGuard>
-        )}
+        <UserAuthGuard>
+          <AudioPlayerProvider>
+            {children}
+          </AudioPlayerProvider>
+        </UserAuthGuard>
       </body>
     </html>
   );

@@ -1,7 +1,5 @@
 import type { Metadata } from 'next';
 import './globals.css';
-import { isAppSubscriptionExpired } from '@caution/types';
-import { AppSubscriptionExpiredScreen } from '@caution/ui';
 import { AudioProvider } from '../components/audio/AudioProvider';
 import { MiniPlayer } from '../components/audio/MiniPlayer';
 
@@ -41,14 +39,10 @@ export default function RootLayout({
         />
       </head>
       <body className="min-h-screen bg-bg text-text selection:bg-accent selection:text-text antialiased">
-        {isAppSubscriptionExpired() ? (
-          <AppSubscriptionExpiredScreen appName="Web Marketplace" />
-        ) : (
-          <AudioProvider>
-            {children}
-            <MiniPlayer />
-          </AudioProvider>
-        )}
+        <AudioProvider>
+          {children}
+          <MiniPlayer />
+        </AudioProvider>
       </body>
     </html>
   );
