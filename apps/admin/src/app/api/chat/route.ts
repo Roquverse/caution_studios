@@ -64,7 +64,7 @@ export async function GET(req: NextRequest) {
     // 4. Fetch profiles for all participants
     const { data: profilesData } = await supabase
       .from('profiles')
-      .select('id, display_name, handle, avatar_url, primary_role, roles')
+      .select('id, display_name, handle, avatar_url, roles')
       .in('id', Array.from(participantIds));
 
     const profileMap = new Map<string, any>();

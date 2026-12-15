@@ -192,7 +192,7 @@ export const DailyDownloadLimitModal: React.FC<DailyDownloadLimitModalProps> = (
               className="py-2.5 px-4 rounded-full bg-[#04564f]/40 hover:bg-[#04564f] text-[#2dd4bf] border border-[#2dd4bf]/40 text-xs font-semibold transition-colors flex items-center gap-1.5 shadow-sm"
             >
               <Sparkles className="w-3 h-3 text-[#2dd4bf]" />
-              <span>Get Caution Pro (₦30,000)</span>
+              <span>Get Caution Pro (₦10,000)</span>
             </a>
           </div>
         </div>

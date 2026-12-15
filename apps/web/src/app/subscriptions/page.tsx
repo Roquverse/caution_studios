@@ -120,7 +120,7 @@ export default function SubscriptionsPage() {
     setNotification(null);
 
     try {
-      const amountNgn = tier === 'pro' ? 30000 : 3000;
+      const amountNgn = tier === 'pro' ? 10000 : 3000;
       const { data: { session } } = await supabase.auth.getSession();
       const userEmail = (profile as any)?.email || session?.user?.email || 'artist@cautionstudio.com';
       const orderId = `sub_${tier}_${Date.now()}`;
@@ -164,7 +164,7 @@ export default function SubscriptionsPage() {
       }
       setCurrentPlan(tier);
       setCachedUserPlan(tier);
-      setNotification(`Caution ${tier === 'pro' ? 'Pro' : 'Plus'} (₦${tier === 'pro' ? '30,000' : '3,000'} / month) activated.`);
+      setNotification(`Caution ${tier === 'pro' ? 'Pro' : 'Plus'} (₦${tier === 'pro' ? '10,000' : '3,000'} / month) activated.`);
       setTimeout(() => setNotification(null), 4000);
     } finally {
       setIsLoading(false);
@@ -237,7 +237,7 @@ export default function SubscriptionsPage() {
                 ? 'Your Caution Pro plan includes unlimited beat downloads with zero ads, commercial synchronization rights, full WAV trackout stems (.ZIP), and unlocked access to the in-browser recording Studio Suite.'
                 : isPlus
                 ? 'Your Caution Plus plan includes 62 beats per month (2 daily free downloads + 2 ad bonus downloads) and commercial release rights. Upgrade to Caution Pro to unlock the in-browser Recording Studio and unlimited ad-free downloads.'
-                : 'Caution Studio requires an active membership. Choose Caution Plus (₦3,000/mo) or Caution Pro (₦30,000/mo) below to get full access, downloads, and commercial licensing.'}
+                : 'Caution Studio requires an active membership. Choose Caution Plus (₦3,000/mo) or Caution Pro (₦10,000/mo) below to get full access, downloads, and commercial licensing.'}
             </p>
 
             {/* Daily Download Quota Status Pill */}
@@ -273,7 +273,7 @@ export default function SubscriptionsPage() {
                   className="px-5 py-2.5 rounded-full bg-[#04564f] hover:bg-[#03453f] text-[#2dd4bf] text-xs font-bold uppercase tracking-wider flex items-center gap-2 border border-[#2dd4bf]/30 transition-colors shadow-lg cursor-pointer disabled:opacity-50"
                 >
                   <Sparkles className="h-4 w-4" />
-                  <span>Get Pro (₦30,000)</span>
+                  <span>Get Pro (₦10,000)</span>
                 </button>
               </div>
             ) : isPlus ? (
@@ -284,7 +284,7 @@ export default function SubscriptionsPage() {
                 className="px-5 py-2.5 rounded-full bg-[#04564f] hover:bg-[#03453f] text-[#2dd4bf] border border-[#2dd4bf]/40 text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-1.5 shadow-md"
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                <span>Upgrade to Pro (₦30,000)</span>
+                <span>Upgrade to Pro (₦10,000)</span>
               </button>
             ) : (
               <div className="px-4 py-2 rounded-full bg-[#04564f]/40 border border-[#2dd4bf]/30 text-xs font-mono font-bold text-[#2dd4bf] flex items-center gap-1.5">
@@ -424,7 +424,7 @@ export default function SubscriptionsPage() {
                   <div className="flex items-baseline gap-2">
                     <span className="text-3xl font-black text-white">
                       <span className="font-sans font-semibold text-2xl text-[#2dd4bf] mr-1 select-none">₦</span>
-                      30,000
+                      10,000
                     </span>
                     <span className="text-xs text-gray-400"> / month</span>
                   </div>
@@ -487,7 +487,7 @@ export default function SubscriptionsPage() {
                   ) : (
                     <>
                       <Sparkles className="h-3.5 w-3.5" />
-                      <span>Subscribe to Caution Pro (₦30,000)</span>
+                      <span>Subscribe to Caution Pro (₦10,000)</span>
                     </>
                   )}
                 </button>

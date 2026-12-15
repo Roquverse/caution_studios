@@ -15,7 +15,11 @@ import {
   Pause,
   Download,
   X,
-  ArrowLeft
+  ArrowLeft,
+  Plus,
+  Search,
+  RefreshCw,
+  Users
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 
@@ -44,8 +48,18 @@ interface ChatThread {
   time: string;
   unread: boolean;
   project: string;
+  roleLabel?: string;
   isAdmin?: boolean;
   messages: ChatMessage[];
+}
+
+interface DirectoryUser {
+  id: string;
+  display_name: string;
+  handle: string;
+  avatar_url?: string;
+  role: string;
+  isAdmin?: boolean;
 }
 
 function safeText(val: unknown, fallback = ''): string {
@@ -71,7 +85,12 @@ export default function StudioChatPage() {
   const currentUserIdRef = useRef<string | null>(null);
   const [threads, setThreads] = useState<ChatThread[]>([]);
   const [activeCounterpartId, setActiveCounterpartId] = useState<string | null>(null);
-  const [mobileShowChat, setMobileShowChat] = useState(true);
+  const [mobileShowChat, setMobileShowChat] = useState(false);
+  const [threadSearch, setThreadSearch] = useState('');
+  const [isUsersModalOpen, setIsUsersModalOpen] = useState(false);
+  const [directoryUsers, setDirectoryUsers] = useState<DirectoryUser[]>([]);
+  const [userSearch, setUserSearch] = useState('');
+  const [loadingUsers, setLoadingUsers] = useState(false);
   const [newMessage, setNewMessage] = useState('');
   const [sending, setSending] = useState(false);
 
@@ -133,17 +152,110 @@ export default function StudioChatPage() {
     );
   };
 
-  const fetchChats = async () => {
+  const getCookieValue = (name: string): string | null => {
+    if (typeof document === 'undefined') return null;
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const match = document.cookie.match(new RegExp(`(?:^|;\\s*)${escaped}=([^;]+)`));
+    if (!match || !match[1]) return null;
     try {
+      return decodeURIComponent(match[1]);
+    } catch {
+      return match[1];
+    }
+  };
+
+  const resolveCreatorAuthToken = async (): Promise<string | null> => {
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (session?.access_token) return session.access_token;
+    } catch {}
+
+    const cookieToken = getCookieValue('sb-token');
+    const cookieRefresh = getCookieValue('sb-refresh');
+    if (cookieToken && cookieRefresh) {
+      try {
+        const { data: restored } = await supabase.auth.setSession({
+          access_token: cookieToken,
+          refresh_token: cookieRefresh
+        });
+        if (restored?.session?.access_token) {
+          return restored.session.access_token;
+        }
+      } catch {}
+    }
+
+    return cookieToken;
+  };
+
+  const fetchChats = async (silent = false) => {
+    try {
+      const token = await resolveCreatorAuthToken();
+      const headers: Record<string, string> = {};
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+
+      // 1. Primary path: server API (service role, resolves threads + users directory cleanly)
+      const apiRes = await fetch('/api/chat', {
+        headers,
+        credentials: 'include',
+        cache: 'no-store'
+      });
+
+      if (apiRes.ok) {
+        const data = await apiRes.json();
+        if (data.userId) {
+          currentUserIdRef.current = data.userId;
+          setCurrentUserId(data.userId);
+        }
+        if (data.primaryAdminId) {
+          primaryAdminIdRef.current = data.primaryAdminId;
+        }
+        if (Array.isArray(data.allAdminIds)) {
+          data.allAdminIds.forEach((id: string) => adminIdsRef.current.add(id));
+        }
+        if (Array.isArray(data.users)) {
+          setDirectoryUsers(data.users);
+        }
+        if (Array.isArray(data.threads)) {
+          const normalizedThreads: ChatThread[] = data.threads.map((t: any) => ({
+            counterpartId: safeText(t.counterpartId),
+            artistName: safeText(t.artistName, 'Studio User'),
+            artistHandle: safeText(t.artistHandle, '@user'),
+            avatar: safeText(t.avatar),
+            roleLabel: safeText(t.roleLabel, 'User'),
+            lastMessage: safeText(t.lastMessage),
+            time: safeText(t.time, 'Now'),
+            unread: Boolean(t.unread),
+            project: safeText(t.project, 'Studio Collaboration'),
+            isAdmin: Boolean(t.isAdmin),
+            messages: Array.isArray(t.messages) ? t.messages : []
+          }));
+
+          setThreads((prev) => {
+            // Preserve any newly opened blank thread from Users modal
+            const emptyUserThreads = prev.filter(
+              (pt) =>
+                pt.messages.length === 0 &&
+                !normalizedThreads.some((nt) => nt.counterpartId === pt.counterpartId)
+            );
+            return [...normalizedThreads, ...emptyUserThreads];
+          });
+
+          if (normalizedThreads.length > 0 && !activeCounterpartIdRef.current) {
+            setActiveCounterpartId(normalizedThreads[0].counterpartId);
+          }
+          return;
+        }
+      }
+
+      // 2. Fallback path: client-side query (e.g., if session is still restoring)
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) {
-        setLoading(false);
+        if (!silent) setLoading(false);
         return;
       }
       currentUserIdRef.current = user.id;
       setCurrentUserId(user.id);
 
-      // 1. Fetch Official Studio Admin Info
       let adminId = primaryAdminIdRef.current;
       try {
         const adminRes = await fetch('/api/chat/admin-info', { cache: 'no-store' });
@@ -159,7 +271,6 @@ export default function StudioChatPage() {
         }
       } catch {}
 
-      // 2. Query chats involving this creator
       const { data: chatsData, error: chatsErr } = await supabase
         .from('chats')
         .select('*')
@@ -171,16 +282,13 @@ export default function StudioChatPage() {
       }
 
       const chats = chatsData || [];
-
-      // Group messages by counterpart
       const threadMap = new Map<string, ChatMessage[]>();
       chats.forEach((msg: ChatMessage) => {
-        let threadKey: string;
-        if (isMessageAdminSupport(msg)) {
-          threadKey = adminId;
-        } else {
-          threadKey = msg.sender_id === user.id ? msg.recipient_id : msg.sender_id;
-        }
+        const threadKey = isMessageAdminSupport(msg)
+          ? adminId
+          : msg.sender_id === user.id
+          ? msg.recipient_id
+          : msg.sender_id;
 
         if (!threadKey) return;
         if (!threadMap.has(threadKey)) {
@@ -189,12 +297,10 @@ export default function StudioChatPage() {
         threadMap.get(threadKey)!.push(msg);
       });
 
-      // Ensure Admin thread is ALWAYS present and pinned
       if (!threadMap.has(adminId)) {
         threadMap.set(adminId, []);
       }
 
-      // Collect external artist counterpart IDs (excluding admin)
       const nonAdminCounterparts = Array.from(threadMap.keys()).filter(
         (id) => !adminIdsRef.current.has(id) && id !== adminId
       );
@@ -203,7 +309,7 @@ export default function StudioChatPage() {
       if (nonAdminCounterparts.length > 0) {
         const { data: profilesData } = await supabase
           .from('profiles')
-          .select('id, display_name, handle, avatar_url, primary_role, roles')
+          .select('id, display_name, handle, avatar_url, roles')
           .in('id', nonAdminCounterparts);
 
         (profilesData || []).forEach((p: any) => profileMap.set(p.id, p));
@@ -229,6 +335,7 @@ export default function StudioChatPage() {
             ? `@${safeText(profile.handle).replace(/^@/, '')}`
             : '@artist',
           avatar: isAdmin ? '/images/caution_admin_avatar.png' : safeText(profile?.avatar_url),
+          roleLabel: isAdmin ? 'Admin' : 'Artist',
           lastMessage: lastPreview,
           time: timeStr,
           unread: false,
@@ -238,7 +345,6 @@ export default function StudioChatPage() {
         });
       });
 
-      // Sort: Admin thread pinned first, then newest messages
       builtThreads.sort((a, b) => {
         if (a.isAdmin && !b.isAdmin) return -1;
         if (!a.isAdmin && b.isAdmin) return 1;
@@ -254,7 +360,7 @@ export default function StudioChatPage() {
     } catch (err: any) {
       console.error('Error loading chats:', err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
@@ -323,13 +429,21 @@ export default function StudioChatPage() {
 
     if (missingThread) {
       setTimeout(() => {
-        void fetchChats();
+        void fetchChats(true);
       }, 50);
     }
   };
 
   useEffect(() => {
     void fetchChats();
+
+    const { data: { subscription: authSub } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.user?.id) {
+        currentUserIdRef.current = session.user.id;
+        setCurrentUserId(session.user.id);
+        void fetchChats(true);
+      }
+    });
 
     let channel: any = null;
     try {
@@ -395,7 +509,26 @@ export default function StudioChatPage() {
       console.warn('Creator realtime subscription failed:', rtErr);
     }
 
+    // 4. Reliable periodic sync + tab focus refresh so messages always drop
+    const syncInterval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        void fetchChats(true);
+      }
+    }, 4500);
+
+    const handleFocusSync = () => {
+      void fetchChats(true);
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', handleFocusSync);
+    }
+
     return () => {
+      clearInterval(syncInterval);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', handleFocusSync);
+      }
+      authSub.unsubscribe();
       try {
         if (channel) void supabase.removeChannel(channel);
       } catch {}
@@ -407,7 +540,54 @@ export default function StudioChatPage() {
     scrollToBottom();
   }, [activeCounterpartId, threads]);
 
+  const handleOpenUsersModal = async () => {
+    setIsUsersModalOpen(true);
+    if (directoryUsers.length === 0) {
+      setLoadingUsers(true);
+      await fetchChats(true);
+      setLoadingUsers(false);
+    }
+  };
+
+  const handleStartChatWithUser = (u: DirectoryUser) => {
+    if (!u?.id) return;
+    setIsUsersModalOpen(false);
+    const existing = threads.find((t) => t.counterpartId === u.id);
+    if (existing) {
+      setActiveCounterpartId(u.id);
+      setMobileShowChat(true);
+      return;
+    }
+
+    const newThread: ChatThread = {
+      counterpartId: u.id,
+      artistName: safeText(u.display_name, 'Studio User'),
+      artistHandle: safeText(u.handle, '@user'),
+      avatar: safeText(u.avatar_url),
+      roleLabel: safeText(u.role, 'Artist'),
+      lastMessage: 'Start a conversation',
+      time: 'New',
+      unread: false,
+      project: u.isAdmin ? 'Platform Operations & Support' : `${u.role || 'Studio'} Collaboration`,
+      isAdmin: Boolean(u.isAdmin),
+      messages: []
+    };
+    setThreads((prev) => [newThread, ...prev]);
+    setActiveCounterpartId(u.id);
+    setMobileShowChat(true);
+  };
+
   const activeThread = threads.find((t) => t.counterpartId === activeCounterpartId) || threads[0];
+
+  const threadSearchLower = safeText(threadSearch).toLowerCase();
+  const filteredThreads = threads.filter((t) => {
+    if (!threadSearchLower) return true;
+    return (
+      safeText(t.artistName).toLowerCase().includes(threadSearchLower) ||
+      safeText(t.artistHandle).toLowerCase().includes(threadSearchLower) ||
+      safeText(t.lastMessage).toLowerCase().includes(threadSearchLower)
+    );
+  });
 
   // Handle media selection (Image or Audio)
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -560,23 +740,48 @@ export default function StudioChatPage() {
       setNewMessage('');
       handleRemoveStagedFile();
 
-      // 3. Persist in chats table
-      const { error: insertErr } = await supabase.from('chats').insert({
-        sender_id: uid,
-        recipient_id: targetRecipientId,
-        content: messageText || null,
-        media_url: mediaUrl || null,
-        media_key: mediaKey || null,
-        media_type: mediaType || null,
-        media_name: mediaName || null,
-        media_size: mediaSize || null,
-        is_encrypted: !activeThread.isAdmin,
-        has_contact_info: false
+      // 3. Persist in chats table via server API (service role) with client fallback
+      const token = await resolveCreatorAuthToken();
+      const postHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) postHeaders['Authorization'] = `Bearer ${token}`;
+
+      const postRes = await fetch('/api/chat', {
+        method: 'POST',
+        headers: postHeaders,
+        credentials: 'include',
+        body: JSON.stringify({
+          recipientId: targetRecipientId,
+          content: messageText,
+          mediaUrl,
+          mediaKey,
+          mediaType,
+          mediaName,
+          mediaSize,
+          isAdminRecipient: Boolean(activeThread.isAdmin)
+        })
       });
 
-      if (insertErr) throw insertErr;
+      if (!postRes.ok) {
+        const { error: insertErr } = await supabase.from('chats').insert({
+          sender_id: uid,
+          recipient_id: targetRecipientId,
+          content: messageText || null,
+          media_url: mediaUrl || null,
+          media_key: mediaKey || null,
+          media_type: mediaType || null,
+          media_name: mediaName || null,
+          media_size: mediaSize || null,
+          is_encrypted: !activeThread.isAdmin,
+          has_contact_info: false
+        });
 
-      await fetchChats();
+        if (insertErr) {
+          const errJson = await postRes.json().catch(() => ({}));
+          throw new Error(errJson?.error || insertErr.message);
+        }
+      }
+
+      await fetchChats(true);
     } catch (err: any) {
       console.error('Error sending message:', err);
       alert(err?.message || 'Failed to send message');
@@ -668,15 +873,62 @@ export default function StudioChatPage() {
               mobileShowChat && activeThread ? 'hidden md:flex' : 'flex'
             } w-full md:w-80 shrink-0 border-r border-zinc-800 flex-col bg-[#07090D] min-h-0`}
           >
-            <div className="p-3.5 border-b border-zinc-800 flex items-center justify-between shrink-0">
-              <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wider flex items-center gap-2">
-                <MessageSquare className="h-3.5 w-3.5 text-[#e53935]" />
-                <span>Messages ({threads.length})</span>
-              </span>
+            <div className="p-3.5 border-b border-zinc-800 space-y-2.5 shrink-0">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wider flex items-center gap-2">
+                  <MessageSquare className="h-3.5 w-3.5 text-[#e53935]" />
+                  <span>Messages ({threads.length})</span>
+                </span>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void fetchChats(true)}
+                    title="Refresh messages"
+                    className="p-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 hover:text-white transition-colors cursor-pointer"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleOpenUsersModal}
+                    title="Browse Users & Start New Chat"
+                    className="px-2 py-1 rounded-lg bg-[#e53935]/15 hover:bg-[#e53935]/25 border border-[#e53935]/30 text-[#e53935] text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                  >
+                    <Users className="h-3.5 w-3.5" />
+                    <span>Users</span>
+                    <Plus className="h-3 w-3" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="relative">
+                <Search className="h-3.5 w-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" />
+                <input
+                  type="text"
+                  value={threadSearch}
+                  onChange={(e) => setThreadSearch(e.target.value)}
+                  placeholder="Search messages or users..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#121620] border border-zinc-800 rounded-lg text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#e53935]"
+                />
+              </div>
             </div>
 
             <div className="flex-1 overflow-y-auto divide-y divide-zinc-900">
-              {threads.map((t) => {
+              {filteredThreads.length === 0 ? (
+                <div className="p-6 text-center space-y-3">
+                  <p className="text-xs text-zinc-500">No conversations found.</p>
+                  <button
+                    type="button"
+                    onClick={handleOpenUsersModal}
+                    className="px-3 py-2 rounded-lg bg-[#e53935] hover:bg-[#d32f2f] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Users className="h-3.5 w-3.5" />
+                    <span>Browse Users &amp; Admin</span>
+                  </button>
+                </div>
+              ) : (
+                filteredThreads.map((t) => {
                 const isActive = activeThread?.counterpartId === t.counterpartId;
                 return (
                   <button
@@ -714,8 +966,13 @@ export default function StudioChatPage() {
 
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-1 mb-0.5">
-                        <span className="text-xs font-bold text-white truncate">
-                          {t.artistName}
+                        <span className="text-xs font-bold text-white truncate flex items-center gap-1.5">
+                          <span className="truncate">{t.artistName}</span>
+                          {t.roleLabel && !t.isAdmin && (
+                            <span className="px-1.5 py-0.5 rounded bg-zinc-800 text-[9px] text-zinc-300 font-semibold shrink-0">
+                              {t.roleLabel}
+                            </span>
+                          )}
                         </span>
                         <span className="text-[10px] text-zinc-500 font-mono flex-shrink-0">{t.time}</span>
                       </div>
@@ -728,7 +985,8 @@ export default function StudioChatPage() {
                     </div>
                   </button>
                 );
-              })}
+              })
+              )}
             </div>
           </div>
 
@@ -1033,7 +1291,125 @@ export default function StudioChatPage() {
                 </button>
               </form>
             </div>
-          ) : null}
+          ) : (
+            <div className="hidden md:flex flex-1 flex-col items-center justify-center bg-[#07090D] p-6 text-center">
+              <MessageSquare className="h-10 w-10 text-zinc-700 mb-3" />
+              <p className="text-sm font-semibold text-zinc-200">Select or start a conversation</p>
+              <p className="text-xs text-zinc-500 mt-1 max-w-xs">
+                Message Caution Studio Executive Admin, artists, or fellow producers directly.
+              </p>
+              <button
+                type="button"
+                onClick={handleOpenUsersModal}
+                className="mt-4 px-4 py-2 rounded-xl bg-[#e53935] hover:bg-[#d32f2f] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Users className="h-3.5 w-3.5" />
+                <span>Browse Users &amp; Start Chat</span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Users Directory / New Chat Modal */}
+      {isUsersModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#0C0F17] border border-zinc-800 rounded-2xl w-full max-w-md p-5 sm:p-6 shadow-2xl flex flex-col max-h-[80vh]">
+            <div className="flex items-center justify-between pb-3.5 border-b border-zinc-800 mb-3.5">
+              <h3 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+                <Users className="h-4 w-4 text-[#e53935]" />
+                <span>Start Chat with Users</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsUsersModalOpen(false)}
+                className="p-1 rounded-md text-zinc-400 hover:text-white cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="relative mb-3.5">
+              <Search className="h-3.5 w-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" />
+              <input
+                type="text"
+                value={userSearch}
+                onChange={(e) => setUserSearch(e.target.value)}
+                placeholder="Search users by name, @handle, or role..."
+                className="w-full pl-9 pr-3 py-2 text-xs bg-zinc-900 border border-zinc-800 rounded-lg text-white placeholder-zinc-500 focus:outline-none focus:border-[#e53935]"
+              />
+            </div>
+
+            <div className="flex-1 overflow-y-auto divide-y divide-zinc-900 pr-1">
+              {loadingUsers ? (
+                <div className="p-8 text-center text-zinc-500 text-xs flex flex-col items-center gap-2">
+                  <Loader2 className="h-5 w-5 animate-spin text-[#e53935]" />
+                  <span>Loading users...</span>
+                </div>
+              ) : directoryUsers.length === 0 ? (
+                <p className="p-6 text-center text-zinc-500 text-xs">No users available right now.</p>
+              ) : (
+                directoryUsers
+                  .filter((u) => {
+                    const q = safeText(userSearch).toLowerCase();
+                    if (!q) return true;
+                    return (
+                      safeText(u.display_name).toLowerCase().includes(q) ||
+                      safeText(u.handle).toLowerCase().includes(q) ||
+                      safeText(u.role).toLowerCase().includes(q)
+                    );
+                  })
+                  .map((u) => {
+                    const label = safeText(u.display_name || u.handle, 'User');
+                    return (
+                      <button
+                        key={u.id}
+                        type="button"
+                        onClick={() => handleStartChatWithUser(u)}
+                        className="w-full text-left py-2.5 px-3 rounded-lg hover:bg-zinc-900/80 transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          {u.isAdmin ? (
+                            <div className="h-8 w-8 rounded-full bg-gradient-to-br from-[#e53935] to-[#b71c1c] flex items-center justify-center text-white text-xs font-black shrink-0">
+                              CS
+                            </div>
+                          ) : u.avatar_url ? (
+                            <img
+                              src={u.avatar_url}
+                              alt={label}
+                              className="h-8 w-8 rounded-full object-cover border border-zinc-700 shrink-0"
+                            />
+                          ) : (
+                            <div className="h-8 w-8 rounded-full bg-zinc-800 border border-zinc-700 flex items-center justify-center text-white text-xs font-bold shrink-0">
+                              {label.charAt(0).toUpperCase()}
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <p className="text-xs font-semibold text-white truncate">{label}</p>
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase shrink-0 ${
+                                  u.isAdmin
+                                    ? 'bg-[#e53935] text-white'
+                                    : u.role === 'Producer'
+                                    ? 'bg-amber-500/20 text-amber-300'
+                                    : 'bg-emerald-500/15 text-emerald-300'
+                                }`}
+                              >
+                                {u.role}
+                              </span>
+                            </div>
+                            <p className="text-[10px] text-zinc-400 font-mono truncate">{u.handle}</p>
+                          </div>
+                        </div>
+
+                        <span className="text-[10px] text-[#e53935] font-bold shrink-0">Message &rarr;</span>
+                      </button>
+                    );
+                  })
+              )}
+            </div>
+          </div>
         </div>
       )}
 

@@ -77,7 +77,7 @@ export async function verifyPaystack(reference: string): Promise<any> {
 
   // Handle demo / test references or fallback when secret key is not set in development
   if (!secretKey || reference.startsWith('demo_ref_') || reference.startsWith('caution_ref_') || reference.startsWith('test_')) {
-    const isPro = reference.includes('pro') || reference.includes('30000');
+    const isPro = reference.includes('pro') || reference.includes('10000') || reference.includes('30000');
     const isPlus = reference.includes('plus') || reference.includes('3000');
     const isBeat = reference.includes('beat') || reference.includes('purchase');
 
@@ -86,7 +86,7 @@ export async function verifyPaystack(reference: string): Promise<any> {
       data: {
         status: 'success',
         reference,
-        amount: isPro ? 3000000 : isPlus ? 300000 : 1500000,
+        amount: isPro ? 1000000 : isPlus ? 300000 : 1500000,
         currency: 'NGN',
         metadata: {
           type: isBeat ? 'purchase' : 'subscription',

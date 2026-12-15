@@ -76,13 +76,11 @@ function CreatorLoginForm() {
             // Check profiles table in DB
             const { data: profile } = await supabase
               .from('profiles')
-              .select('roles, primary_role')
+              .select('roles')
               .eq('id', session.user.id)
               .single();
 
             const isDbAllowed =
-              profile?.primary_role === 'producer' ||
-              profile?.primary_role === 'admin' ||
               (profile?.roles && (profile.roles.includes('producer') || profile.roles.includes('admin')));
 
             if (!isDbAllowed) {
@@ -152,15 +150,13 @@ function CreatorLoginForm() {
       if (!isAllowed) {
         const { data: profile } = await supabase
           .from('profiles')
-          .select('roles, primary_role')
+          .select('roles')
           .eq('id', data.user.id)
           .single();
 
         if (profile) {
           if (
-            profile.primary_role === 'producer' ||
-            profile.primary_role === 'admin' ||
-            (profile.roles && (profile.roles.includes('producer') || profile.roles.includes('admin')))
+            profile.roles && (profile.roles.includes('producer') || profile.roles.includes('admin'))
           ) {
             isAllowed = true;
           }

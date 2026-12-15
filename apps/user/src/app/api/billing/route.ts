@@ -165,7 +165,7 @@ export async function POST(req: NextRequest) {
     let newOrder = null;
     if (plan === 'plus' || plan === 'pro') {
       const isPro = plan === 'pro';
-      const amountCents = isPro ? 3000000 : 300000; // ₦30,000 for Caution Pro, ₦3,000 for Caution Plus
+      const amountCents = isPro ? 1000000 : 300000; // ₦10,000 for Caution Pro, ₦3,000 for Caution Plus
       const now = new Date();
       const invoiceRef = `CS-INV-${now.getFullYear()}-${String(Math.floor(1000 + Math.random() * 9000))}`;
 

@@ -210,7 +210,7 @@ export default function AdminProducerChatPage() {
           if (idsArr.length > 0) {
             const { data: profilesData } = await supabase
               .from('profiles')
-              .select('id, display_name, handle, avatar_url, primary_role, roles')
+              .select('id, display_name, handle, avatar_url, roles')
               .in('id', idsArr);
 
             (profilesData || []).forEach((p: any) => {
@@ -420,7 +420,15 @@ export default function AdminProducerChatPage() {
       console.warn('Realtime chat subscription failed:', rtErr);
     }
 
+    // 4. Reliable periodic sync so messages always drop even if WebSocket/CDC misses an event
+    const syncInterval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        void loadChats();
+      }
+    }, 4500);
+
     return () => {
+      clearInterval(syncInterval);
       try {
         if (channel) {
           void supabase.removeChannel(channel);

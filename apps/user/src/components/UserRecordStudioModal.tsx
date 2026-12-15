@@ -7901,7 +7901,7 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
                 href="/subscriptions"
                 className="flex-1 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-black font-bold text-xs text-center transition-colors shadow-lg shadow-amber-500/20"
               >
-                Upgrade to Pro (₦30,000/mo)
+                Upgrade to Pro (₦10,000/mo)
               </a>
               <button
                 type="button"
@@ -7961,7 +7961,7 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
                 href="/subscriptions"
                 className="flex-1 py-2.5 rounded-xl bg-[#2dd4bf] hover:bg-[#20b8a6] text-black font-bold text-xs text-center transition-colors shadow-lg shadow-[#2dd4bf]/20"
               >
-                Upgrade to Pro for Unlimited (₦30,000/mo)
+                Upgrade to Pro for Unlimited (₦10,000/mo)
               </a>
               <button
                 type="button"
