@@ -88,12 +88,35 @@ export async function PATCH(
     }
 
     const updateFields: Record<string, any> = {};
+    let existingUserMeta: Record<string, any> = {};
+    if (body.plan !== undefined || body.role !== undefined || body.roles !== undefined) {
+      try {
+        const { data: existingAuth } = await supabase.auth.admin.getUserById(params.id);
+        if (existingAuth?.user?.user_metadata && typeof existingAuth.user.user_metadata === 'object') {
+          existingUserMeta = existingAuth.user.user_metadata;
+        }
+      } catch (e) {}
+    }
+
     if (body.plan !== undefined) {
-      updateFields.plan = body.plan;
-      updateFields.stripe_customer_id = `plan:${body.plan}`;
+      const requestedPlan = String(body.plan).toLowerCase().trim();
+      const isPaidUpgrade = requestedPlan === 'plus' || requestedPlan === 'pro';
+      const normalizedDbPlan = isPaidUpgrade ? requestedPlan : 'free';
+      const periodResetsAt = isPaidUpgrade
+        ? new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()
+        : new Date(Date.now() - 1000).toISOString();
+
+      updateFields.plan = normalizedDbPlan;
+      updateFields.stripe_customer_id = isPaidUpgrade ? `plan:${normalizedDbPlan}` : null;
+      updateFields.period_resets_at = periodResetsAt;
+
       try {
         await supabase.auth.admin.updateUserById(params.id, {
-          user_metadata: { plan: body.plan }
+          user_metadata: {
+            ...existingUserMeta,
+            plan: normalizedDbPlan,
+            period_resets_at: periodResetsAt
+          }
         });
       } catch (e) {}
     }
@@ -210,7 +233,8 @@ export async function PATCH(
     }
 
     if (error && error.message && error.message.includes('plan_tier')) {
-      updateFields.plan = body.plan === 'pro' ? 'plus' : body.plan;
+      const requestedPlan = String(body.plan || '').toLowerCase().trim();
+      updateFields.plan = requestedPlan === 'pro' ? 'plus' : requestedPlan === 'plus' ? 'plus' : 'free';
       const retryPlan = await supabase
         .from('profiles')
         .update(updateFields)
@@ -227,6 +251,8 @@ export async function PATCH(
 
     if (updated && updated.stripe_customer_id === 'plan:pro') {
       updated.plan = 'pro';
+    } else if (updated && updated.stripe_customer_id === 'plan:plus') {
+      updated.plan = 'plus';
     }
 
     return NextResponse.json({ success: true, user: updated });

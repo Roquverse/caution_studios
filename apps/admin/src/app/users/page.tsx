@@ -112,8 +112,19 @@ export default function AdminUsersPage() {
       });
 
       if (res.ok) {
+        const resData = await res.json().catch(() => ({}));
+        const updatedUser = resData?.user;
+        const effectivePlan = nextPlan === 'expired' ? 'free' : nextPlan;
         setUsers(
-          users.map((u) => (u.id === user.id ? { ...u, plan: nextPlan } : u))
+          users.map((u) =>
+            u.id === user.id
+              ? {
+                  ...u,
+                  plan: updatedUser?.plan || effectivePlan,
+                  period_resets_at: updatedUser?.period_resets_at ?? u.period_resets_at
+                }
+              : u
+          )
         );
         const planLabel = nextPlan === 'pro' ? 'Caution Pro (₦10k)' : nextPlan === 'plus' ? 'Caution Plus (₦3k)' : 'Unsubscribed/Expired';
         showToast(`Plan updated to ${planLabel} for ${user.display_name}`);

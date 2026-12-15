@@ -16,7 +16,7 @@ import {
 import { supabase } from '../../lib/supabaseClient';
 import { UserShell } from '../../components/UserShell';
 import { UserProfileData } from '../../components/UserDropdown';
-import { useUserSubscription } from '../../lib/subscription';
+import { resolveEffectivePlan } from '../../lib/subscription';
 
 interface InvoiceRecord {
   id: string;
@@ -47,7 +47,7 @@ export default function UserBillingPage() {
         }
 
         const url = userId ? `/api/billing?userId=${encodeURIComponent(userId)}` : '/api/billing';
-        const res = await fetch(url);
+        const res = await fetch(url, { cache: 'no-store' });
         if (res.ok) {
           const data = await res.json();
           if (data.profile) {
@@ -67,8 +67,9 @@ export default function UserBillingPage() {
     loadBillingData();
   }, []);
 
-  const isPro = profile?.plan === 'pro';
-  const isPlus = profile?.plan === 'plus';
+  const effectivePlan = resolveEffectivePlan(profile);
+  const isPro = effectivePlan === 'pro';
+  const isPlus = effectivePlan === 'plus';
   const isSubscribed = isPro || isPlus;
 
   return (
@@ -93,7 +94,11 @@ export default function UserBillingPage() {
         <div className="space-y-1">
           <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight flex items-center gap-3">
             <span>Subscription & Billing</span>
-            {isPlus ? (
+            {isPro ? (
+              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#2dd4bf]/15 text-[#2dd4bf] border border-[#2dd4bf]/30">
+                PRO ACTIVE
+              </span>
+            ) : isPlus ? (
               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#e53935]/15 text-[#e53935] border border-[#e53935]/30">
                 PLUS ACTIVE
               </span>

@@ -55,18 +55,22 @@ export default function SubscriptionsPage() {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [isSimulating, setIsSimulating] = useState(false);
 
-  async function loadBillingInvoices(userId?: string, forcedPlan?: 'plus' | 'pro') {
+  async function loadBillingInvoices(
+    userId?: string,
+    forcedPlan?: 'plus' | 'pro',
+    userMeta?: Record<string, any> | null
+  ) {
     try {
       setLoadingInvoices(true);
       const url = userId ? `/api/billing?userId=${encodeURIComponent(userId)}` : '/api/billing';
-      const res = await fetch(url);
+      const res = await fetch(url, { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         if (data.invoices) {
           setInvoices(data.invoices);
         }
         if (data.profile) {
-          const resolved = forcedPlan || resolveEffectivePlan(data.profile);
+          const resolved = forcedPlan || resolveEffectivePlan(data.profile, userMeta);
           setProfile({ ...data.profile, plan: resolved });
           setCurrentPlan(resolved);
           setCachedUserPlan(resolved);
@@ -133,7 +137,7 @@ export default function SubscriptionsPage() {
         }
 
         if (currentUserId) {
-          await loadBillingInvoices(currentUserId);
+          await loadBillingInvoices(currentUserId, undefined, session?.user?.user_metadata);
         }
       } catch (err) {
         console.error('Error fetching plan & billing:', err);

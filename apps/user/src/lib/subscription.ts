@@ -78,8 +78,12 @@ export function resolveEffectivePlan(
   profile?: { plan?: string | null; stripe_customer_id?: string | null; subscription_expires_at?: string | null; period_resets_at?: string | null } | null,
   userMetadata?: Record<string, any> | null
 ): 'unsubscribed' | 'plus' | 'pro' {
-  // If subscription has expired, it is no longer active
-  const expiryTimestamp = profile?.period_resets_at || profile?.subscription_expires_at;
+  // Prefer DB profile period_resets_at when present; fall back to metadata expiry
+  const expiryTimestamp =
+    profile?.period_resets_at ||
+    profile?.subscription_expires_at ||
+    (!profile ? userMetadata?.period_resets_at : null);
+
   if (expiryTimestamp) {
     const expiresAt = new Date(expiryTimestamp).getTime();
     if (!isNaN(expiresAt) && expiresAt < Date.now()) {
@@ -87,19 +91,27 @@ export function resolveEffectivePlan(
     }
   }
 
+  // If profile explicitly exists in DB as free without a paid stripe marker, honor DB over stale metadata
   if (
     profile?.plan === 'pro' ||
     profile?.stripe_customer_id === 'plan:pro' ||
-    userMetadata?.plan === 'pro'
+    (!profile && userMetadata?.plan === 'pro')
   ) {
     return 'pro';
   }
   if (
     profile?.plan === 'plus' ||
     profile?.stripe_customer_id === 'plan:plus' ||
-    userMetadata?.plan === 'plus'
+    (!profile && userMetadata?.plan === 'plus')
   ) {
     return 'plus';
+  }
+  if (
+    !profile?.plan &&
+    !profile?.stripe_customer_id &&
+    (userMetadata?.plan === 'pro' || userMetadata?.plan === 'plus')
+  ) {
+    return userMetadata.plan;
   }
   return 'unsubscribed';
 }
@@ -191,14 +203,29 @@ export function useUserSubscription() {
           document.cookie = `sb-refresh=${session.refresh_token}; path=/; max-age=604800; SameSite=Lax${domainStr}`;
         }
 
-        const { data: profile } = await supabase
+        let { data: profile, error: profileErr } = await supabase
           .from('profiles')
-          .select('plan, stripe_customer_id, subscription_expires_at, period_resets_at, created_at')
+          .select('plan, stripe_customer_id, period_resets_at, created_at')
           .eq('id', session.user.id)
           .maybeSingle();
 
+        // Fallback to server billing API if client query had any RLS/network issue
+        if ((profileErr || !profile) && typeof fetch !== 'undefined') {
+          try {
+            const billingRes = await fetch(`/api/billing?userId=${encodeURIComponent(session.user.id)}`, {
+              cache: 'no-store'
+            });
+            if (billingRes.ok) {
+              const billingData = await billingRes.json();
+              if (billingData?.profile) {
+                profile = billingData.profile;
+              }
+            }
+          } catch {}
+        }
+
         const currentPlan = resolveEffectivePlan(profile, session.user.user_metadata);
-        const cd = getSubscriptionDaysRemaining(profile);
+        const cd = getSubscriptionDaysRemaining(profile ? { ...profile, plan: currentPlan } : null);
 
         if (isMounted) {
           setPlan(currentPlan);

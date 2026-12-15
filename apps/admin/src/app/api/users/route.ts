@@ -66,12 +66,23 @@ export async function GET(req: NextRequest) {
       console.warn('Could not list auth users:', authErr);
     }
 
-    const enrichedUsers = (users || []).map((u) => ({
-      ...u,
-      plan: u.plan === 'pro' || u.stripe_customer_id === 'plan:pro' ? 'pro' : u.plan,
-      email: emailMap[u.id] || u.email || 'No email registered',
-      is_deactivated: Boolean(u.is_deactivated || deactivatedMap[u.id])
-    }));
+    const enrichedUsers = (users || []).map((u) => {
+      const isExpired = u.period_resets_at && new Date(u.period_resets_at).getTime() < Date.now();
+      const resolvedPlan = isExpired
+        ? 'free'
+        : u.plan === 'pro' || u.stripe_customer_id === 'plan:pro'
+        ? 'pro'
+        : u.plan === 'plus' || u.stripe_customer_id === 'plan:plus'
+        ? 'plus'
+        : u.plan;
+
+      return {
+        ...u,
+        plan: resolvedPlan,
+        email: emailMap[u.id] || u.email || 'No email registered',
+        is_deactivated: Boolean(u.is_deactivated || deactivatedMap[u.id])
+      };
+    });
 
     return NextResponse.json({ users: enrichedUsers });
   } catch (err: any) {

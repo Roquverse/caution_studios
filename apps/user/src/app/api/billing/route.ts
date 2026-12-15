@@ -72,20 +72,28 @@ export async function GET(req: NextRequest) {
     });
 
     if (profile) {
+      const isExplicitlyExpired =
+        profile.period_resets_at && new Date(profile.period_resets_at).getTime() < Date.now();
+      const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
       const latestSubOrder = (orders || []).find(
         (o: any) =>
           o.status === 'paid' &&
+          o.created_at &&
+          Date.now() - new Date(o.created_at).getTime() < thirtyDaysMs &&
           (o.paystack_reference?.includes('sub_pro') ||
             o.paystack_reference?.includes('sub_plus') ||
             o.paystack_reference?.startsWith('CS-INV-') ||
             (!o.items?.length && o.total_cents >= 300000))
       );
       const isProFromOrder =
+        !isExplicitlyExpired &&
         latestSubOrder &&
         (latestSubOrder.paystack_reference?.includes('pro') ||
-          (latestSubOrder.total_cents && latestSubOrder.total_cents >= 2500000));
+          (latestSubOrder.total_cents && latestSubOrder.total_cents >= 1000000));
 
-      if (
+      if (isExplicitlyExpired) {
+        profile.plan = 'free';
+      } else if (
         profile.plan === 'pro' ||
         profile.stripe_customer_id === 'plan:pro' ||
         isProFromOrder
@@ -100,10 +108,13 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    return NextResponse.json({
-      profile,
-      invoices: formattedInvoices
-    });
+    return NextResponse.json(
+      {
+        profile,
+        invoices: formattedInvoices
+      },
+      { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' } }
+    );
   } catch (err: any) {
     console.error('Billing GET error:', err);
     return NextResponse.json({ error: err.message }, { status: 500 });

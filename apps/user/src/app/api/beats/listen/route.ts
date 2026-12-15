@@ -112,13 +112,17 @@ export async function POST(req: NextRequest) {
           if (user) {
             const { data: profile } = await supabase
               .from('profiles')
-              .select('plan, subscription_expires_at')
+              .select('plan, stripe_customer_id, period_resets_at')
               .eq('id', user.id)
               .maybeSingle();
 
             const plan = (profile?.plan || '').toLowerCase();
-            const isSub = plan === 'plus' || plan === 'pro';
-            const isExpired = profile?.subscription_expires_at && new Date(profile.subscription_expires_at).getTime() < Date.now();
+            const isSub =
+              plan === 'plus' ||
+              plan === 'pro' ||
+              profile?.stripe_customer_id === 'plan:plus' ||
+              profile?.stripe_customer_id === 'plan:pro';
+            const isExpired = profile?.period_resets_at && new Date(profile.period_resets_at).getTime() < Date.now();
             if (!isSub || isExpired) {
               return NextResponse.json(
                 { success: false, error: 'SUBSCRIPTION_REQUIRED', message: 'Active Caution Plus or Pro subscription required' },
