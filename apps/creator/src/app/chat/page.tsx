@@ -862,16 +862,16 @@ export default function StudioChatPage() {
 
       {/* Chat Container */}
       {loading ? (
-        <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 h-[calc(100dvh-110px)] sm:h-[560px] flex items-center justify-center">
+        <div className="w-full max-w-full rounded-xl border border-zinc-800 bg-zinc-900/50 h-[calc(100dvh-96px)] sm:h-[560px] flex items-center justify-center">
           <Loader2 className="h-6 w-6 text-[#e53935] animate-spin" />
         </div>
       ) : (
-        <div className="rounded-xl border border-zinc-800 bg-[#0A0D14] h-[calc(100dvh-105px)] sm:h-[calc(100vh-230px)] min-h-[480px] flex overflow-hidden shadow-2xl">
+        <div className="w-full max-w-full rounded-xl border border-zinc-800 bg-[#0A0D14] h-[calc(100dvh-96px)] sm:h-[calc(100vh-230px)] min-h-[360px] sm:min-h-[480px] flex overflow-hidden shadow-2xl">
           {/* Thread Sidebar (Hidden on mobile when viewing an active chat) */}
           <div
             className={`${
               mobileShowChat && activeThread ? 'hidden md:flex' : 'flex'
-            } w-full md:w-80 shrink-0 border-r border-zinc-800 flex-col bg-[#07090D] min-h-0`}
+            } w-full md:w-80 min-w-0 shrink-0 border-r border-zinc-800 flex-col bg-[#07090D] min-h-0 overflow-hidden`}
           >
             <div className="p-3.5 border-b border-zinc-800 space-y-2.5 shrink-0">
               <div className="flex items-center justify-between gap-2">
@@ -909,7 +909,7 @@ export default function StudioChatPage() {
                   value={threadSearch}
                   onChange={(e) => setThreadSearch(e.target.value)}
                   placeholder="Search messages or users..."
-                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#121620] border border-zinc-800 rounded-lg text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#e53935]"
+                  className="w-full pl-8 pr-3 py-1.5 text-base sm:text-xs bg-[#121620] border border-zinc-800 rounded-lg text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#e53935]"
                 />
               </div>
             </div>
@@ -1269,7 +1269,7 @@ export default function StudioChatPage() {
                   onChange={handleInputChange}
                   placeholder={`Message ${activeThread.isAdmin ? 'Admin' : activeThread.artistName}...`}
                   disabled={sending}
-                  className="flex-1 min-w-0 bg-[#121620] border border-zinc-800 rounded-xl py-2.5 px-3 sm:px-4 text-xs sm:text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-[#e53935]"
+                  className="flex-1 min-w-0 bg-[#121620] border border-zinc-800 rounded-xl py-2.5 px-3 sm:px-4 text-base sm:text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-[#e53935]"
                 />
 
                 <button
@@ -1336,7 +1336,7 @@ export default function StudioChatPage() {
                 value={userSearch}
                 onChange={(e) => setUserSearch(e.target.value)}
                 placeholder="Search users by name, @handle, or role..."
-                className="w-full pl-9 pr-3 py-2 text-xs bg-zinc-900 border border-zinc-800 rounded-lg text-white placeholder-zinc-500 focus:outline-none focus:border-[#e53935]"
+                className="w-full pl-9 pr-3 py-2 text-base sm:text-xs bg-zinc-900 border border-zinc-800 rounded-lg text-white placeholder-zinc-500 focus:outline-none focus:border-[#e53935]"
               />
             </div>
 

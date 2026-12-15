@@ -289,7 +289,7 @@ export function CreatorShell({ children, activePath }: CreatorShellProps) {
   }
 
   return (
-    <div className="min-h-screen bg-[#0d0e12] text-gray-100 flex">
+    <div className="min-h-screen w-full max-w-[100vw] overflow-x-hidden bg-[#0d0e12] text-gray-100 flex">
       {/* Mobile Overlay */}
       {mobileOpen && (
         <div
@@ -448,23 +448,23 @@ export function CreatorShell({ children, activePath }: CreatorShellProps) {
       </aside>
 
       {/* Main Container */}
-      <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
+      <div className="flex-1 lg:pl-64 flex flex-col min-w-0 w-full max-w-full overflow-x-hidden">
         {/* Top Navbar */}
-        <header className="sticky top-0 z-30 h-16 border-b border-white/[0.06] bg-[#121316]/90 backdrop-blur-md px-4 sm:px-6 flex items-center justify-between">
-          <div className="flex items-center gap-3">
+        <header className="sticky top-0 z-30 h-16 w-full max-w-full border-b border-white/[0.06] bg-[#121316]/95 backdrop-blur-md px-3 sm:px-6 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
             <button
               type="button"
-              className="lg:hidden p-1.5 -ml-1 text-gray-400 hover:text-white"
+              className="lg:hidden p-1.5 -ml-1 text-gray-400 hover:text-white shrink-0"
               onClick={() => setMobileOpen(true)}
             >
               <Menu className="h-5 w-5" />
             </button>
 
             {/* Breadcrumb */}
-            <div className="flex items-center gap-1.5 text-xs text-gray-400 font-medium">
-              <span>Creator Studio</span>
-              <ChevronRight className="h-3.5 w-3.5 text-gray-600" />
-              <span className="text-white font-semibold">{getBreadcrumbTitle()}</span>
+            <div className="flex items-center gap-1.5 text-xs text-gray-400 font-medium min-w-0">
+              <span className="hidden sm:inline shrink-0">Creator Studio</span>
+              <ChevronRight className="hidden sm:inline h-3.5 w-3.5 text-gray-600 shrink-0" />
+              <span className="text-white font-semibold truncate">{getBreadcrumbTitle()}</span>
             </div>
           </div>
 
@@ -481,7 +481,7 @@ export function CreatorShell({ children, activePath }: CreatorShellProps) {
           </div>
 
           {/* Right Header Actions */}
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <a
               href={process.env.NEXT_PUBLIC_WEB_URL || 'https://cautionstudioz.com'}
               target="_blank"
@@ -535,7 +535,7 @@ export function CreatorShell({ children, activePath }: CreatorShellProps) {
         </header>
 
         {/* Page Content */}
-        <main className="flex-1 min-w-0 p-3 sm:p-6 lg:p-8 space-y-4 sm:space-y-6">
+        <main className="flex-1 min-w-0 w-full max-w-full overflow-x-hidden p-3 sm:p-6 lg:p-8 space-y-4 sm:space-y-6">
           {children}
         </main>
       </div>
