@@ -2,41 +2,37 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { AdminShell } from '../../components/AdminShell';
-import { supabase } from '../../lib/supabaseClient';
+import { supabase, getAdminAuthHeader } from '../../lib/supabaseClient';
 import {
   MessageSquare,
   Search,
   Send,
   Paperclip,
-  Image as ImageIcon,
   Music,
   Play,
   Pause,
   Download,
   X,
-  User,
-  CheckCheck,
   Loader2,
   Sparkles,
-  ExternalLink,
   Plus,
   RefreshCw,
-  Sliders
+  ArrowLeft
 } from 'lucide-react';
 
 interface ChatMessage {
   id: string;
   sender_id: string;
   recipient_id: string;
-  content: string;
-  media_url?: string;
-  media_key?: string;
-  media_type?: 'image' | 'audio' | 'file';
-  media_name?: string;
-  media_size?: number;
-  media_duration?: number;
+  content: string | null;
+  media_url?: string | null;
+  media_key?: string | null;
+  media_type?: 'image' | 'audio' | 'file' | null;
+  media_name?: string | null;
+  media_size?: number | null;
+  media_duration?: number | null;
   created_at: string;
-  read_at?: string;
+  read_at?: string | null;
 }
 
 interface ProducerThread {
@@ -53,9 +49,34 @@ interface ProducerThread {
   messages: ChatMessage[];
 }
 
-function extractProducerNameFromContent(content: string): string | null {
-  if (!content) return null;
-  const match = content.match(/CONGRATULATIONS\s+([A-Za-z0-9\s._'-]+?)[!]/i);
+const DEFAULT_ADMIN_ID = 'c855e1b8-b34c-4b1d-986b-373e70ec423f';
+
+function safeText(val: unknown, fallback = ''): string {
+  if (typeof val === 'string') return val;
+  if (val === null || val === undefined) return fallback;
+  return String(val);
+}
+
+function safeInitial(val: unknown, fallback = 'P'): string {
+  const clean = safeText(val).trim();
+  return clean ? clean.charAt(0).toUpperCase() : fallback;
+}
+
+function safeTime(dateVal: unknown, fallback = ''): string {
+  if (!dateVal) return fallback;
+  try {
+    const d = new Date(String(dateVal));
+    if (Number.isNaN(d.getTime())) return fallback;
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return fallback;
+  }
+}
+
+function extractProducerNameFromContent(content: unknown): string | null {
+  const str = safeText(content);
+  if (!str) return null;
+  const match = str.match(/CONGRATULATIONS\s+([A-Za-z0-9\s._'-]+?)[!]/i);
   if (match && match[1]) {
     const cleaned = match[1].trim();
     if (cleaned && cleaned.toLowerCase() !== 'producer') {
@@ -68,13 +89,20 @@ function extractProducerNameFromContent(content: string): string | null {
 export default function AdminProducerChatPage() {
   const [loading, setLoading] = useState(true);
   const [adminUserId, setAdminUserId] = useState<string | null>(null);
+  const adminUserIdRef = useRef<string | null>(null);
   const [threads, setThreads] = useState<ProducerThread[]>([]);
   const [activeProducerId, setActiveProducerId] = useState<string | null>(null);
   const activeProducerIdRef = useRef<string | null>(null);
+  const [mobileShowThread, setMobileShowThread] = useState(false);
 
   useEffect(() => {
     activeProducerIdRef.current = activeProducerId;
   }, [activeProducerId]);
+
+  useEffect(() => {
+    if (adminUserId) adminUserIdRef.current = adminUserId;
+  }, [adminUserId]);
+
   const [search, setSearch] = useState('');
   const [newMessage, setNewMessage] = useState('');
   const [sending, setSending] = useState(false);
@@ -96,7 +124,7 @@ export default function AdminProducerChatPage() {
   const [isPeerTyping, setIsPeerTyping] = useState(false);
   const [isConnectedWs, setIsConnectedWs] = useState(false);
   const wsChannelRef = useRef<any>(null);
-  const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Lightbox for image preview
   const [lightboxImageUrl, setLightboxImageUrl] = useState<string | null>(null);
@@ -110,60 +138,89 @@ export default function AdminProducerChatPage() {
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
   const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    try {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    } catch {}
   };
 
   // Fetch admin session and existing chat threads from /api/chat
   const loadChats = async () => {
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const headers: Record<string, string> = {};
-      if (session?.access_token) {
-        headers['Authorization'] = `Bearer ${session.access_token}`;
-      }
+      const authHeaders = await getAdminAuthHeader();
+      const res = await fetch('/api/chat', {
+        headers: authHeaders,
+        credentials: 'include',
+        cache: 'no-store'
+      });
 
-      const res = await fetch('/api/chat', { headers, credentials: 'include', cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         if (data.adminUserId) {
+          adminUserIdRef.current = data.adminUserId;
           setAdminUserId(data.adminUserId);
         }
         if (Array.isArray(data.threads)) {
-          setThreads(data.threads);
-          if (data.threads.length > 0) {
+          const normalizedThreads: ProducerThread[] = data.threads
+            .filter((t: any) => t && t.producerId)
+            .map((t: any) => ({
+              producerId: safeText(t.producerId),
+              displayName: safeText(t.displayName, 'Producer'),
+              handle: safeText(t.handle, '@producer'),
+              avatarUrl: safeText(t.avatarUrl),
+              email: safeText(t.email),
+              beatsCount: typeof t.beatsCount === 'number' ? t.beatsCount : 0,
+              latestBeat: safeText(t.latestBeat),
+              lastMessage: safeText(t.lastMessage),
+              lastMessageTime: safeText(t.lastMessageTime),
+              unreadCount: typeof t.unreadCount === 'number' ? t.unreadCount : 0,
+              messages: Array.isArray(t.messages) ? t.messages : []
+            }));
+
+          setThreads(normalizedThreads);
+          if (normalizedThreads.length > 0) {
             setActiveProducerId((prev) => {
-              if (prev && data.threads.some((t: any) => t.producerId === prev)) {
+              if (prev && normalizedThreads.some((t) => t.producerId === prev)) {
                 return prev;
               }
-              return data.threads[0].producerId;
+              return normalizedThreads[0].producerId;
             });
           }
         }
       } else {
         // Fallback to client-side supabase query if needed
+        const { data: { session } } = await supabase.auth.getSession();
+        const effectiveAdminId = session?.user?.id || adminUserIdRef.current || DEFAULT_ADMIN_ID;
+        adminUserIdRef.current = effectiveAdminId;
+        setAdminUserId(effectiveAdminId);
+
         const { data: chatsData } = await supabase
           .from('chats')
           .select('*')
           .order('created_at', { ascending: true });
 
-        if (chatsData) {
+        if (Array.isArray(chatsData) && chatsData.length > 0) {
           const participantIds = new Set<string>();
-          chatsData.forEach((c) => {
-            if (c.sender_id) participantIds.add(c.sender_id);
-            if (c.recipient_id) participantIds.add(c.recipient_id);
+          chatsData.forEach((c: any) => {
+            if (c?.sender_id) participantIds.add(c.sender_id);
+            if (c?.recipient_id) participantIds.add(c.recipient_id);
           });
 
-          const { data: profilesData } = await supabase
-            .from('profiles')
-            .select('id, display_name, handle, avatar_url, primary_role, roles')
-            .in('id', Array.from(participantIds));
-
+          const idsArr = Array.from(participantIds);
           const profileMap = new Map<string, any>();
-          (profilesData || []).forEach((p) => profileMap.set(p.id, p));
+          if (idsArr.length > 0) {
+            const { data: profilesData } = await supabase
+              .from('profiles')
+              .select('id, display_name, handle, avatar_url, primary_role, roles')
+              .in('id', idsArr);
 
-          const effectiveAdminId = adminUserId || 'c855e1b8-b34c-4b1d-986b-373e70ec423f';
+            (profilesData || []).forEach((p: any) => {
+              if (p?.id) profileMap.set(p.id, p);
+            });
+          }
+
           const threadMap = new Map<string, ChatMessage[]>();
           chatsData.forEach((msg: ChatMessage) => {
+            if (!msg) return;
             let counterpartId: string | null = null;
             if (msg.sender_id === msg.recipient_id) {
               counterpartId = msg.sender_id;
@@ -183,7 +240,7 @@ export default function AdminProducerChatPage() {
           const builtThreads: ProducerThread[] = [];
           threadMap.forEach((msgs, pId) => {
             const prof = profileMap.get(pId);
-            let resolvedName = prof?.display_name?.trim();
+            let resolvedName = safeText(prof?.display_name).trim();
 
             if (!resolvedName || resolvedName.toLowerCase() === 'producer' || resolvedName.toLowerCase() === 'user') {
               for (const m of msgs) {
@@ -196,14 +253,12 @@ export default function AdminProducerChatPage() {
             }
 
             if (!resolvedName || resolvedName.toLowerCase() === 'producer') {
-              if (prof?.handle) {
-                resolvedName = prof.handle;
-              } else {
-                resolvedName = `Producer (${pId.slice(0, 5)})`;
-              }
+              const handleStr = safeText(prof?.handle).trim();
+              resolvedName = handleStr || `Producer (${pId.slice(0, 5)})`;
             }
 
-            let resolvedHandle = prof?.handle ? `@${prof.handle.replace(/^@/, '')}` : null;
+            const rawHandle = safeText(prof?.handle).trim();
+            let resolvedHandle = rawHandle ? `@${rawHandle.replace(/^@/, '')}` : null;
             if (!resolvedHandle || resolvedHandle === '@creator' || resolvedHandle === '@producer') {
               if (resolvedName && resolvedName.toLowerCase() !== 'producer' && !resolvedName.startsWith('Producer (')) {
                 resolvedHandle = `@${resolvedName.toLowerCase().replace(/[^a-z0-9_]/g, '')}`;
@@ -213,21 +268,27 @@ export default function AdminProducerChatPage() {
             }
 
             const lastMsg = msgs[msgs.length - 1];
-            const date = new Date(lastMsg.created_at);
-            const timeStr = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            const timeStr = safeTime(lastMsg?.created_at);
+
+            let previewText = safeText(lastMsg?.content);
+            if (lastMsg?.media_type === 'image') previewText = '📷 [Image attachment]';
+            else if (lastMsg?.media_type === 'audio') previewText = '🎵 [Audio message]';
 
             builtThreads.push({
               producerId: pId,
               displayName: resolvedName,
               handle: resolvedHandle,
-              avatarUrl: prof?.avatar_url || '',
-              lastMessage: lastMsg.content || '',
+              avatarUrl: safeText(prof?.avatar_url),
+              lastMessage: previewText,
               lastMessageTime: timeStr,
               unreadCount: 0,
               messages: msgs
             });
           });
           setThreads(builtThreads);
+          if (builtThreads.length > 0) {
+            setActiveProducerId((prev) => prev || builtThreads[0].producerId);
+          }
         }
       }
     } catch (err) {
@@ -237,36 +298,40 @@ export default function AdminProducerChatPage() {
     }
   };
 
-  // Realtime instant message appender
+  // Realtime instant message appender (safe, pure state updater)
   const appendMessage = (newMsg: ChatMessage) => {
+    if (!newMsg) return;
+    const currentAdminId = adminUserIdRef.current || DEFAULT_ADMIN_ID;
+    const counterpartId =
+      newMsg.sender_id === newMsg.recipient_id
+        ? newMsg.sender_id
+        : newMsg.sender_id === currentAdminId
+        ? newMsg.recipient_id
+        : newMsg.sender_id;
+
+    if (!counterpartId) return;
+
+    const timeStr = safeTime(newMsg.created_at || Date.now());
+    let previewText = safeText(newMsg.content);
+    if (newMsg.media_type === 'image') previewText = '📷 [Image attachment]';
+    else if (newMsg.media_type === 'audio') previewText = '🎵 [Audio message]';
+
+    let missingThread = false;
+
     setThreads((prevThreads) => {
-      const counterpartId =
-        newMsg.sender_id === newMsg.recipient_id
-          ? newMsg.sender_id
-          : newMsg.sender_id === adminUserId
-          ? newMsg.recipient_id
-          : newMsg.sender_id;
-
-      if (!counterpartId) return prevThreads;
-
-      const date = new Date(newMsg.created_at || Date.now());
-      const timeStr = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-
-      let previewText = newMsg.content || '';
-      if (newMsg.media_type === 'image') previewText = '📷 [Image attachment]';
-      else if (newMsg.media_type === 'audio') previewText = '🎵 [Audio message]';
-
       let found = false;
       const updated = prevThreads.map((t) => {
         if (t.producerId === counterpartId) {
           found = true;
-          // Avoid duplicate messages
+          const existingMsgs = Array.isArray(t.messages) ? t.messages : [];
           if (
-            t.messages.some(
+            existingMsgs.some(
               (m) =>
                 m.id === newMsg.id ||
-                (m.id?.startsWith('temp_') && m.content === newMsg.content && m.sender_id === newMsg.sender_id) ||
-                (m.created_at === newMsg.created_at && m.content === newMsg.content)
+                (String(m.id || '').startsWith('temp_') &&
+                  safeText(m.content) === safeText(newMsg.content) &&
+                  m.sender_id === newMsg.sender_id) ||
+                (m.created_at === newMsg.created_at && safeText(m.content) === safeText(newMsg.content))
             )
           ) {
             return t;
@@ -275,79 +340,95 @@ export default function AdminProducerChatPage() {
             ...t,
             lastMessage: previewText,
             lastMessageTime: timeStr,
-            messages: [...t.messages, newMsg]
+            messages: [...existingMsgs, newMsg]
           };
         }
         return t;
       });
 
       if (!found) {
-        loadChats();
+        missingThread = true;
         return prevThreads;
       }
 
       return updated.sort((a, b) => {
-        const timeA = a.messages.length > 0 ? new Date(a.messages[a.messages.length - 1].created_at).getTime() : 0;
-        const timeB = b.messages.length > 0 ? new Date(b.messages[b.messages.length - 1].created_at).getTime() : 0;
+        const msgsA = Array.isArray(a.messages) ? a.messages : [];
+        const msgsB = Array.isArray(b.messages) ? b.messages : [];
+        const timeA = msgsA.length > 0 ? new Date(msgsA[msgsA.length - 1].created_at || 0).getTime() || 0 : 0;
+        const timeB = msgsB.length > 0 ? new Date(msgsB[msgsB.length - 1].created_at || 0).getTime() || 0 : 0;
         return timeB - timeA;
       });
     });
+
+    if (missingThread) {
+      setTimeout(() => {
+        void loadChats();
+      }, 50);
+    }
   };
 
   useEffect(() => {
-    loadChats();
+    void loadChats();
 
-    // High-speed WebSocket Channel for direct messaging, typing & Postgres changes
-    const channel = supabase.channel('caution_realtime_chat', {
-      config: {
-        broadcast: { self: false }
-      }
-    });
+    let channel: any = null;
+    try {
+      channel = supabase.channel('caution_realtime_chat', {
+        config: {
+          broadcast: { self: false }
+        }
+      });
 
-    wsChannelRef.current = channel;
+      wsChannelRef.current = channel;
 
-    // 1. Direct WebSocket broadcast from peer (< 30ms latency)
-    channel.on('broadcast', { event: 'chat_message' }, ({ payload }) => {
-      if (payload) {
-        appendMessage(payload);
-        setIsPeerTyping(false);
-      }
-    });
-
-    // 2. WebSocket typing indicator
-    channel.on('broadcast', { event: 'typing' }, ({ payload }) => {
-      const curActiveId = activeProducerIdRef.current;
-      if (payload?.targetProducerId === curActiveId || payload?.producerId === curActiveId) {
-        if (payload?.isTyping) {
-          setIsPeerTyping(true);
-          if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
-          typingTimeoutRef.current = setTimeout(() => setIsPeerTyping(false), 3000);
-        } else {
+      // 1. Direct WebSocket broadcast from peer (< 30ms latency)
+      channel.on('broadcast', { event: 'chat_message' }, ({ payload }: any) => {
+        if (payload) {
+          appendMessage(payload);
           setIsPeerTyping(false);
         }
-      }
-    });
+      });
 
-    // 3. Fallback: Postgres CDC stream
-    channel.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chats' }, (payload) => {
-      if (payload.new) {
-        appendMessage(payload.new as ChatMessage);
-      }
-    });
+      // 2. WebSocket typing indicator
+      channel.on('broadcast', { event: 'typing' }, ({ payload }: any) => {
+        const curActiveId = activeProducerIdRef.current;
+        if (payload?.targetProducerId === curActiveId || payload?.producerId === curActiveId) {
+          if (payload?.isTyping) {
+            setIsPeerTyping(true);
+            if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+            typingTimeoutRef.current = setTimeout(() => setIsPeerTyping(false), 3000);
+          } else {
+            setIsPeerTyping(false);
+          }
+        }
+      });
 
-    channel.subscribe((status) => {
-      if (status === 'SUBSCRIBED') {
-        setIsConnectedWs(true);
-      } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR') {
-        setIsConnectedWs(false);
-      }
-    });
+      // 3. Fallback: Postgres CDC stream
+      channel.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chats' }, (payload: any) => {
+        if (payload?.new) {
+          appendMessage(payload.new as ChatMessage);
+        }
+      });
+
+      channel.subscribe((status: string) => {
+        if (status === 'SUBSCRIBED') {
+          setIsConnectedWs(true);
+        } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR') {
+          setIsConnectedWs(false);
+        }
+      });
+    } catch (rtErr) {
+      console.warn('Realtime chat subscription failed:', rtErr);
+    }
 
     return () => {
-      supabase.removeChannel(channel);
+      try {
+        if (channel) {
+          void supabase.removeChannel(channel);
+        }
+      } catch {}
       if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
     };
-  }, [adminUserId]);
+  }, []);
 
   useEffect(() => {
     scrollToBottom();
@@ -360,16 +441,15 @@ export default function AdminProducerChatPage() {
     setIsNewChatOpen(true);
     setLoadingProducers(true);
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const headers: Record<string, string> = {};
-      if (session?.access_token) {
-        headers['Authorization'] = `Bearer ${session.access_token}`;
-      }
-
-      const res = await fetch('/api/users', { headers, cache: 'no-store' });
+      const authHeaders = await getAdminAuthHeader();
+      const res = await fetch('/api/users', {
+        headers: authHeaders,
+        credentials: 'include',
+        cache: 'no-store'
+      });
       if (res.ok) {
         const data = await res.json();
-        setAllProducers(data.users || []);
+        setAllProducers(Array.isArray(data.users) ? data.users : []);
       }
     } catch (e) {
       console.error('Error fetching producers list:', e);
@@ -379,25 +459,30 @@ export default function AdminProducerChatPage() {
   };
 
   const handleStartChatWithProducer = (producer: any) => {
+    if (!producer?.id) return;
     setIsNewChatOpen(false);
     const existing = threads.find((t) => t.producerId === producer.id);
     if (existing) {
       setActiveProducerId(producer.id);
+      setMobileShowThread(true);
     } else {
+      const displayName = safeText(producer.display_name || producer.handle || producer.email, 'Producer');
+      const rawHandle = safeText(producer.handle).replace(/^@/, '');
       const newThread: ProducerThread = {
         producerId: producer.id,
-        displayName: producer.display_name || producer.handle || producer.email || 'Producer',
-        handle: producer.handle ? `@${producer.handle.replace(/^@/, '')}` : '@producer',
-        avatarUrl: producer.avatar_url || '',
-        email: producer.email || '',
+        displayName,
+        handle: rawHandle ? `@${rawHandle}` : '@producer',
+        avatarUrl: safeText(producer.avatar_url),
+        email: safeText(producer.email),
         beatsCount: 0,
         lastMessage: 'Conversation started',
         lastMessageTime: 'Just now',
         unreadCount: 0,
         messages: []
       };
-      setThreads([newThread, ...threads]);
+      setThreads((prev) => [newThread, ...prev]);
       setActiveProducerId(producer.id);
+      setMobileShowThread(true);
     }
   };
 
@@ -406,8 +491,9 @@ export default function AdminProducerChatPage() {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    const isImg = file.type.startsWith('image/');
-    const isAud = file.type.startsWith('audio/') || file.name.endsWith('.wav') || file.name.endsWith('.mp3');
+    const lowerName = (file.name || '').toLowerCase();
+    const isImg = file.type.startsWith('image/') || /\.(png|jpe?g|webp|heic)$/i.test(lowerName);
+    const isAud = file.type.startsWith('audio/') || /\.(wav|mp3|m4a|aac|flac|ogg)$/i.test(lowerName);
 
     if (!isImg && !isAud) {
       alert('Only image files (PNG, JPG, WEBP) and audio files (WAV, MP3) are supported.');
@@ -416,30 +502,43 @@ export default function AdminProducerChatPage() {
 
     setStagedFile(file);
     setStagedFileType(isImg ? 'image' : 'audio');
-    setStagedPreviewUrl(URL.createObjectURL(file));
+    try {
+      setStagedPreviewUrl(URL.createObjectURL(file));
+    } catch {
+      setStagedPreviewUrl(null);
+    }
   };
 
   const handleRemoveStagedFile = () => {
     setStagedFile(null);
     setStagedFileType(null);
-    if (stagedPreviewUrl) URL.revokeObjectURL(stagedPreviewUrl);
+    if (stagedPreviewUrl) {
+      try {
+        URL.revokeObjectURL(stagedPreviewUrl);
+      } catch {}
+    }
     setStagedPreviewUrl(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setNewMessage(e.target.value);
-    if (wsChannelRef.current && activeThread) {
-      wsChannelRef.current.send({
-        type: 'broadcast',
-        event: 'typing',
-        payload: {
-          adminId: adminUserId || 'admin',
-          targetProducerId: activeThread.producerId,
-          isTyping: e.target.value.trim().length > 0
-        }
-      });
-    }
+    const val = e.target.value;
+    setNewMessage(val);
+    try {
+      if (wsChannelRef.current && activeThread) {
+        Promise.resolve(
+          wsChannelRef.current.send({
+            type: 'broadcast',
+            event: 'typing',
+            payload: {
+              adminId: adminUserIdRef.current || 'admin',
+              targetProducerId: activeThread.producerId,
+              isTyping: val.trim().length > 0
+            }
+          })
+        ).catch(() => {});
+      }
+    } catch {}
   };
 
   // Send message with optional media (Optimistic + WebSocket Broadcast + DB persistence)
@@ -448,6 +547,7 @@ export default function AdminProducerChatPage() {
     if ((!newMessage.trim() && !stagedFile) || sending || !activeThread) return;
 
     const messageText = newMessage.trim();
+    const targetProducerId = activeThread.producerId;
     setSending(true);
 
     try {
@@ -463,8 +563,11 @@ export default function AdminProducerChatPage() {
         const formData = new FormData();
         formData.append('file', stagedFile);
 
+        const uploadHeaders = await getAdminAuthHeader();
         const uploadRes = await fetch('/api/chat/upload', {
           method: 'POST',
+          headers: uploadHeaders,
+          credentials: 'include',
           body: formData
         });
 
@@ -481,17 +584,19 @@ export default function AdminProducerChatPage() {
       }
 
       // 2. Identify sender ID
-      let senderId = adminUserId;
+      let senderId = adminUserIdRef.current;
       if (!senderId) {
         const { data: { user } } = await supabase.auth.getUser();
-        senderId = user?.id || 'c855e1b8-b34c-4b1d-986b-373e70ec423f';
+        senderId = user?.id || DEFAULT_ADMIN_ID;
+        adminUserIdRef.current = senderId;
+        setAdminUserId(senderId);
       }
 
       // 3. Create Optimistic Message Payload
       const optimisticMsg: ChatMessage = {
         id: `temp_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
         sender_id: senderId,
-        recipient_id: activeThread.producerId,
+        recipient_id: targetProducerId,
         content: messageText,
         media_url: mediaUrl,
         media_key: mediaKey,
@@ -501,39 +606,44 @@ export default function AdminProducerChatPage() {
         created_at: new Date().toISOString()
       };
 
-      // Instantly append to local thread (0ms delay!)
+      // Instantly append to local thread
       appendMessage(optimisticMsg);
 
-      // Instantly broadcast via WebSocket to producer (< 30ms latency)
-      if (wsChannelRef.current) {
-        wsChannelRef.current.send({
-          type: 'broadcast',
-          event: 'chat_message',
-          payload: optimisticMsg
-        });
-        wsChannelRef.current.send({
-          type: 'broadcast',
-          event: 'typing',
-          payload: { adminId: senderId, targetProducerId: activeThread.producerId, isTyping: false }
-        });
-      }
+      // Broadcast via WebSocket to producer
+      try {
+        if (wsChannelRef.current) {
+          Promise.resolve(
+            wsChannelRef.current.send({
+              type: 'broadcast',
+              event: 'chat_message',
+              payload: optimisticMsg
+            })
+          ).catch(() => {});
+          Promise.resolve(
+            wsChannelRef.current.send({
+              type: 'broadcast',
+              event: 'typing',
+              payload: { adminId: senderId, targetProducerId, isTyping: false }
+            })
+          ).catch(() => {});
+        }
+      } catch {}
 
-      // Clear input immediately so user can keep typing
+      // Clear input immediately
       setNewMessage('');
       handleRemoveStagedFile();
 
-      // 4. Persist in database in background
-      const { data: { session } } = await supabase.auth.getSession();
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (session?.access_token) {
-        headers['Authorization'] = `Bearer ${session.access_token}`;
-      }
-
+      // 4. Persist in database
+      const authHeaders = await getAdminAuthHeader();
       const postRes = await fetch('/api/chat', {
         method: 'POST',
-        headers,
+        headers: {
+          'Content-Type': 'application/json',
+          ...authHeaders
+        },
+        credentials: 'include',
         body: JSON.stringify({
-          recipientId: activeThread.producerId,
+          recipientId: targetProducerId,
           content: messageText,
           mediaUrl,
           mediaKey,
@@ -544,28 +654,24 @@ export default function AdminProducerChatPage() {
       });
 
       if (!postRes.ok) {
-        // Fallback to client-side insert
         await supabase.from('chats').insert({
           sender_id: senderId,
-          recipient_id: activeThread.producerId,
-          content: messageText,
-          media_url: mediaUrl,
-          media_key: mediaKey,
-          media_type: mediaType,
-          media_name: mediaName,
-          media_size: mediaSize,
+          recipient_id: targetProducerId,
+          content: messageText || null,
+          media_url: mediaUrl || null,
+          media_key: mediaKey || null,
+          media_type: mediaType || null,
+          media_name: mediaName || null,
+          media_size: mediaSize || null,
           is_encrypted: false,
           has_contact_info: false
         });
       }
 
-      // Clean up input
-      setNewMessage('');
-      handleRemoveStagedFile();
       await loadChats();
     } catch (err: any) {
       console.error('Error sending admin message:', err);
-      alert(err.message || 'Failed to send message');
+      alert(err?.message || 'Failed to send message');
     } finally {
       setSending(false);
       setUploadingMedia(false);
@@ -574,30 +680,44 @@ export default function AdminProducerChatPage() {
 
   // Audio Playback controls
   const handleToggleAudio = (url: string) => {
-    if (playingAudioUrl === url) {
-      if (audioPlayerRef.current?.paused) {
-        audioPlayerRef.current.play();
+    try {
+      if (playingAudioUrl === url) {
+        if (audioPlayerRef.current?.paused) {
+          audioPlayerRef.current.play().catch((err) => console.warn('Audio play error:', err));
+        } else {
+          audioPlayerRef.current?.pause();
+          setPlayingAudioUrl(null);
+        }
       } else {
-        audioPlayerRef.current?.pause();
-        setPlayingAudioUrl(null);
+        setPlayingAudioUrl(url);
+        if (audioPlayerRef.current) {
+          audioPlayerRef.current.src = url;
+          audioPlayerRef.current.play().catch((err) => {
+            console.warn('Audio play error:', err);
+            setPlayingAudioUrl(null);
+          });
+        }
       }
-    } else {
-      setPlayingAudioUrl(url);
-      if (audioPlayerRef.current) {
-        audioPlayerRef.current.src = url;
-        audioPlayerRef.current.play();
-      }
+    } catch (err) {
+      console.warn('Audio playback toggle error:', err);
+      setPlayingAudioUrl(null);
     }
   };
 
-  const filteredThreads = threads.filter(
-    (t) =>
-      t.displayName.toLowerCase().includes(search.toLowerCase()) ||
-      t.handle.toLowerCase().includes(search.toLowerCase()) ||
-      (t.email && t.email.toLowerCase().includes(search.toLowerCase())) ||
-      (t.latestBeat && t.latestBeat.toLowerCase().includes(search.toLowerCase())) ||
-      t.lastMessage.toLowerCase().includes(search.toLowerCase())
-  );
+  const searchLower = safeText(search).toLowerCase();
+  const filteredThreads = threads.filter((t) => {
+    if (!t) return false;
+    return (
+      safeText(t.displayName).toLowerCase().includes(searchLower) ||
+      safeText(t.handle).toLowerCase().includes(searchLower) ||
+      safeText(t.email).toLowerCase().includes(searchLower) ||
+      safeText(t.latestBeat).toLowerCase().includes(searchLower) ||
+      safeText(t.lastMessage).toLowerCase().includes(searchLower)
+    );
+  });
+
+  const activeMessages = Array.isArray(activeThread?.messages) ? activeThread.messages : [];
+  const effectiveAdminId = adminUserId || adminUserIdRef.current || DEFAULT_ADMIN_ID;
 
   return (
     <AdminShell activePath="/chat">
@@ -606,47 +726,49 @@ export default function AdminProducerChatPage() {
         ref={audioPlayerRef}
         onTimeUpdate={() => {
           if (audioPlayerRef.current) {
-            setAudioCurrentTime(audioPlayerRef.current.currentTime);
+            setAudioCurrentTime(audioPlayerRef.current.currentTime || 0);
             setAudioDuration(audioPlayerRef.current.duration || 0);
           }
         }}
         onEnded={() => setPlayingAudioUrl(null)}
+        onError={() => setPlayingAudioUrl(null)}
       />
 
       {/* Main Chat Layout Container */}
-      <div className="h-[calc(100vh-120px)] flex flex-col bg-[#07090D] border border-zinc-800 rounded-xl overflow-hidden shadow-2xl">
+      <div className="h-[calc(100dvh-105px)] sm:h-[calc(100vh-120px)] min-h-[480px] flex flex-col bg-[#07090D] border border-zinc-800 rounded-xl overflow-hidden shadow-2xl">
         {/* Top Header */}
-        <div className="flex items-center justify-between px-6 py-3.5 border-b border-zinc-800 bg-[#090C12]">
-          <div className="flex items-center gap-3">
-            <div className="p-2 rounded-lg bg-[#2dd4bf]/10 border border-[#2dd4bf]/20 text-[#2dd4bf]">
-              <MessageSquare className="h-5 w-5" />
+        <div className="flex items-center justify-between gap-2 px-3.5 sm:px-6 py-3 sm:py-3.5 border-b border-zinc-800 bg-[#090C12] shrink-0">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+            <div className="p-1.5 sm:p-2 rounded-lg bg-[#2dd4bf]/10 border border-[#2dd4bf]/20 text-[#2dd4bf] shrink-0">
+              <MessageSquare className="h-4 w-4 sm:h-5 sm:w-5" />
             </div>
-            <div>
-              <h1 className="text-base font-bold text-white flex items-center gap-2">
-                Producer Direct Messages & Support
-                <span className="px-2 py-0.5 text-[10px] font-semibold rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+            <div className="min-w-0">
+              <h1 className="text-sm sm:text-base font-bold text-white flex items-center gap-2 truncate">
+                <span className="truncate">Producer Chat &amp; Support</span>
+                <span className="hidden sm:inline-block px-2 py-0.5 text-[10px] font-semibold rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 shrink-0">
                   Live R2 Media
                 </span>
               </h1>
-              <p className="text-xs text-zinc-400">
+              <p className="hidden sm:block text-xs text-zinc-400 truncate">
                 Direct messaging with verified creators, stems delivery reviews, and studio audio feedback
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={handleOpenNewChat}
-              className="px-3 py-1.5 rounded-lg bg-[#2dd4bf] text-[#042f2e] text-xs font-bold hover:bg-[#2dd4bf]/90 transition-all flex items-center gap-1.5 shadow-sm"
+              className="px-2.5 sm:px-3 py-1.5 rounded-lg bg-[#2dd4bf] text-[#042f2e] text-xs font-bold hover:bg-[#2dd4bf]/90 transition-all flex items-center gap-1.5 shadow-sm cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>New Conversation</span>
+              <span className="hidden sm:inline">New Conversation</span>
+              <span className="sm:hidden">New</span>
             </button>
             <button
               type="button"
-              onClick={loadChats}
-              className="p-2 rounded-lg bg-zinc-800/80 text-zinc-300 hover:text-white hover:bg-zinc-700 transition-colors"
+              onClick={() => void loadChats()}
+              className="p-2 rounded-lg bg-zinc-800/80 text-zinc-300 hover:text-white hover:bg-zinc-700 transition-colors cursor-pointer"
               title="Refresh messages"
             >
               <RefreshCw className="h-3.5 w-3.5" />
@@ -655,11 +777,15 @@ export default function AdminProducerChatPage() {
         </div>
 
         {/* Content Columns: Left (Threads) + Right (Active Thread) */}
-        <div className="flex-1 flex overflow-hidden">
+        <div className="flex-1 flex min-h-0 overflow-hidden">
           {/* Left Column: Producers Threads List */}
-          <div className="w-80 sm:w-88 border-r border-zinc-800 bg-[#0A0D14] flex flex-col">
+          <div
+            className={`${
+              mobileShowThread && activeThread ? 'hidden md:flex' : 'flex'
+            } w-full md:w-80 shrink-0 border-r border-zinc-800 bg-[#0A0D14] flex-col min-h-0`}
+          >
             {/* Search Input */}
-            <div className="p-3 border-b border-zinc-800/80">
+            <div className="p-3 border-b border-zinc-800/80 shrink-0">
               <div className="relative">
                 <Search className="h-3.5 w-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" />
                 <input
@@ -685,7 +811,7 @@ export default function AdminProducerChatPage() {
                   <button
                     type="button"
                     onClick={handleOpenNewChat}
-                    className="mt-3 text-[#2dd4bf] hover:underline inline-flex items-center gap-1 text-xs"
+                    className="mt-3 text-[#2dd4bf] hover:underline inline-flex items-center gap-1 text-xs cursor-pointer"
                   >
                     <Plus className="h-3 w-3" /> Start a chat with a producer
                   </button>
@@ -697,9 +823,12 @@ export default function AdminProducerChatPage() {
                     <button
                       key={thread.producerId}
                       type="button"
-                      onClick={() => setActiveProducerId(thread.producerId)}
-                      className={`w-full text-left p-3.5 transition-colors flex items-start gap-3 ${
-                        isActive ? 'bg-[#151D2A] border-l-2 border-[#2dd4bf]' : 'hover:bg-zinc-900/60'
+                      onClick={() => {
+                        setActiveProducerId(thread.producerId);
+                        setMobileShowThread(true);
+                      }}
+                      className={`w-full text-left p-3.5 transition-colors flex items-start gap-3 cursor-pointer ${
+                        isActive ? 'bg-[#151D2A] md:border-l-2 md:border-[#2dd4bf]' : 'hover:bg-zinc-900/60'
                       }`}
                     >
                       {/* Avatar */}
@@ -707,12 +836,12 @@ export default function AdminProducerChatPage() {
                         {thread.avatarUrl ? (
                           <img
                             src={thread.avatarUrl}
-                            alt={thread.displayName}
+                            alt={safeText(thread.displayName, 'Producer')}
                             className="h-10 w-10 rounded-full object-cover border border-zinc-700"
                           />
                         ) : (
                           <div className="h-10 w-10 rounded-full bg-zinc-800 border border-zinc-700 flex items-center justify-center text-zinc-400 font-bold text-sm">
-                            {thread.displayName.charAt(0).toUpperCase()}
+                            {safeInitial(thread.displayName)}
                           </div>
                         )}
                         <span className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-[#0A0D14]" />
@@ -722,22 +851,22 @@ export default function AdminProducerChatPage() {
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between gap-1 mb-0.5">
                           <span className="font-bold text-xs text-white truncate">
-                            {thread.displayName}
+                            {safeText(thread.displayName, 'Producer')}
                           </span>
                           <span className="text-[10px] text-zinc-500 flex-shrink-0 font-mono">
-                            {thread.lastMessageTime}
+                            {safeText(thread.lastMessageTime)}
                           </span>
                         </div>
                         <div className="flex items-center gap-1.5 text-[11px] text-zinc-400 font-mono">
-                          <span className="truncate">{thread.handle}</span>
+                          <span className="truncate">{safeText(thread.handle, '@producer')}</span>
                           {typeof thread.beatsCount === 'number' && thread.beatsCount > 0 && (
-                            <span className="px-1.5 py-0.2 rounded bg-zinc-800 text-[10px] text-[#2dd4bf] shrink-0 font-sans">
+                            <span className="px-1.5 py-0.5 rounded bg-zinc-800 text-[10px] text-[#2dd4bf] shrink-0 font-sans">
                               {thread.beatsCount} {thread.beatsCount === 1 ? 'beat' : 'beats'}
                             </span>
                           )}
                         </div>
                         <p className="text-[11px] text-zinc-400 truncate mt-1">
-                          {thread.lastMessage || 'No messages yet'}
+                          {safeText(thread.lastMessage) || 'No messages yet'}
                         </p>
                       </div>
                     </button>
@@ -748,28 +877,43 @@ export default function AdminProducerChatPage() {
           </div>
 
           {/* Right Column: Active Chat Thread Area */}
-          <div className="flex-1 flex flex-col bg-[#07090D]">
+          <div
+            className={`${
+              mobileShowThread && activeThread ? 'flex' : 'hidden md:flex'
+            } flex-1 flex-col bg-[#07090D] min-w-0 min-h-0`}
+          >
             {activeThread ? (
               <>
                 {/* Active Thread Header */}
-                <div className="px-6 py-3 border-b border-zinc-800 bg-[#0B0E17] flex items-center justify-between">
-                  <div className="flex items-center gap-3">
+                <div className="px-3.5 sm:px-6 py-3 border-b border-zinc-800 bg-[#0B0E17] flex items-center justify-between gap-2 shrink-0">
+                  <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => setMobileShowThread(false)}
+                      className="md:hidden p-1.5 -ml-1 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 shrink-0 cursor-pointer"
+                      aria-label="Back to conversations"
+                    >
+                      <ArrowLeft className="h-4 w-4" />
+                    </button>
+
                     {activeThread.avatarUrl ? (
                       <img
                         src={activeThread.avatarUrl}
-                        alt={activeThread.displayName}
-                        className="h-9 w-9 rounded-full object-cover border border-zinc-700"
+                        alt={safeText(activeThread.displayName, 'Producer')}
+                        className="h-9 w-9 rounded-full object-cover border border-zinc-700 shrink-0"
                       />
                     ) : (
-                      <div className="h-9 w-9 rounded-full bg-zinc-800 border border-zinc-700 flex items-center justify-center text-white font-bold text-xs">
-                        {activeThread.displayName.charAt(0).toUpperCase()}
+                      <div className="h-9 w-9 rounded-full bg-zinc-800 border border-zinc-700 flex items-center justify-center text-white font-bold text-xs shrink-0">
+                        {safeInitial(activeThread.displayName)}
                       </div>
                     )}
-                    <div>
-                      <h2 className="text-sm font-bold text-white flex items-center gap-2">
-                        {activeThread.displayName}
-                        <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-[#2dd4bf]/10 text-[#2dd4bf] border border-[#2dd4bf]/20">
-                          {activeThread.beatsCount ? `${activeThread.beatsCount} ${activeThread.beatsCount === 1 ? 'beat' : 'beats'}` : 'Producer'}
+                    <div className="min-w-0">
+                      <h2 className="text-xs sm:text-sm font-bold text-white flex items-center gap-2 truncate">
+                        <span className="truncate">{safeText(activeThread.displayName, 'Producer')}</span>
+                        <span className="hidden sm:inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-[#2dd4bf]/10 text-[#2dd4bf] border border-[#2dd4bf]/20 shrink-0">
+                          {activeThread.beatsCount
+                            ? `${activeThread.beatsCount} ${activeThread.beatsCount === 1 ? 'beat' : 'beats'}`
+                            : 'Producer'}
                         </span>
                       </h2>
                       {isPeerTyping ? (
@@ -782,14 +926,15 @@ export default function AdminProducerChatPage() {
                           </span>
                         </p>
                       ) : (
-                        <p className="text-xs text-zinc-400 font-mono">
-                          {activeThread.handle} {activeThread.email ? `• ${activeThread.email}` : ''}
+                        <p className="text-[11px] text-zinc-400 font-mono truncate">
+                          {safeText(activeThread.handle, '@producer')}{' '}
+                          {activeThread.email ? `• ${activeThread.email}` : ''}
                         </p>
                       )}
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 sm:gap-3">
+                  <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
                     <div
                       className={`flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-mono border ${
                         isConnectedWs
@@ -798,62 +943,69 @@ export default function AdminProducerChatPage() {
                       }`}
                       title={isConnectedWs ? 'WebSocket Connected' : 'Reconnecting WebSocket...'}
                     >
-                      <span className={`h-1.5 w-1.5 rounded-full ${isConnectedWs ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          isConnectedWs ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
+                        }`}
+                      />
                       <span className="hidden md:inline">{isConnectedWs ? 'WebSocket' : 'Connecting'}</span>
                     </div>
 
                     <a
-                      href={`/tracks?search=${encodeURIComponent(activeThread.displayName || activeThread.handle)}`}
+                      href={`/tracks?search=${encodeURIComponent(
+                        safeText(activeThread.displayName || activeThread.handle)
+                      )}`}
                       className="px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white text-xs font-medium transition-colors flex items-center gap-1.5"
                       title="View producer beats catalog"
                     >
                       <Music className="h-3.5 w-3.5 text-[#2dd4bf]" />
-                      <span>View Beats</span>
+                      <span className="hidden sm:inline">View Beats</span>
                     </a>
                   </div>
                 </div>
 
                 {/* Messages Body */}
-                <div className="flex-1 p-6 overflow-y-auto space-y-4">
-                  {activeThread.messages.length === 0 ? (
-                    <div className="h-full flex flex-col items-center justify-center text-zinc-500 text-xs">
+                <div className="flex-1 p-3.5 sm:p-6 overflow-y-auto space-y-3 sm:space-y-4">
+                  {activeMessages.length === 0 ? (
+                    <div className="h-full flex flex-col items-center justify-center text-zinc-500 text-xs text-center px-4">
                       <Sparkles className="h-8 w-8 text-[#2dd4bf]/40 mb-2" />
-                      <p className="text-sm text-zinc-300 font-medium">Start conversation with {activeThread.displayName}</p>
-                      <p className="text-zinc-500 text-xs mt-1">
+                      <p className="text-sm text-zinc-300 font-medium">
+                        Start conversation with {safeText(activeThread.displayName, 'Producer')}
+                      </p>
+                      <p className="text-zinc-500 text-xs mt-1 max-w-sm">
                         Send text messages, preview beats, or share stems and cover artwork directly.
                       </p>
                     </div>
                   ) : (
-                    activeThread.messages.map((msg) => {
-                      const isAdminMsg = msg.sender_id === adminUserId || (!adminUserId && msg.sender_id !== activeThread.producerId);
-                      const timeStr = new Date(msg.created_at).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit'
-                      });
+                    activeMessages.map((msg, idx) => {
+                      if (!msg) return null;
+                      const isAdminMsg =
+                        msg.sender_id === effectiveAdminId || msg.sender_id !== activeThread.producerId;
+                      const timeStr = safeTime(msg.created_at);
 
                       return (
                         <div
-                          key={msg.id}
+                          key={msg.id || `msg-${idx}`}
                           className={`flex flex-col ${isAdminMsg ? 'items-end' : 'items-start'}`}
                         >
                           <div
-                            className={`max-w-[75%] rounded-2xl p-4 shadow-md ${
+                            className={`max-w-[85%] sm:max-w-[75%] rounded-2xl px-3.5 py-2.5 sm:p-4 shadow-md break-words ${
                               isAdminMsg
                                 ? 'bg-gradient-to-br from-[#124b42] to-[#0c352f] text-white rounded-br-none border border-[#2dd4bf]/30'
                                 : 'bg-[#121620] text-zinc-200 rounded-bl-none border border-zinc-800'
                             }`}
                           >
                             {/* Message Author Header */}
-                            <div className="flex items-center justify-between gap-3 text-[10px] mb-1.5 font-medium">
+                            <div className="flex items-center justify-between gap-3 text-[10px] mb-1 font-medium">
                               <span className={isAdminMsg ? 'text-[#2dd4bf] font-semibold' : 'text-zinc-300 font-semibold'}>
-                                {isAdminMsg ? 'Executive Admin' : activeThread.displayName}
+                                {isAdminMsg ? 'Executive Admin' : safeText(activeThread.displayName, 'Producer')}
                               </span>
-                              <span className="font-mono text-zinc-500">{timeStr}</span>
+                              {timeStr && <span className="font-mono text-zinc-400">{timeStr}</span>}
                             </div>
 
                             {/* Text Content */}
                             {msg.content && (
-                              <p className="text-xs sm:text-sm whitespace-pre-wrap leading-relaxed">
+                              <p className="text-xs sm:text-sm whitespace-pre-wrap leading-relaxed break-words">
                                 {msg.content}
                               </p>
                             )}
@@ -868,7 +1020,7 @@ export default function AdminProducerChatPage() {
                                   className="max-h-72 w-full object-cover cursor-pointer hover:opacity-95 transition-opacity"
                                 />
                                 <div className="p-2 bg-black/60 flex items-center justify-between text-[11px] text-zinc-300">
-                                  <span className="truncate max-w-[200px]">
+                                  <span className="truncate max-w-[180px]">
                                     {msg.media_name || 'Image Attachment'}
                                   </span>
                                   <a
@@ -876,7 +1028,7 @@ export default function AdminProducerChatPage() {
                                     download={msg.media_name || 'image.jpg'}
                                     target="_blank"
                                     rel="noreferrer"
-                                    className="text-[#2dd4bf] hover:underline flex items-center gap-1 font-semibold"
+                                    className="text-[#2dd4bf] hover:underline flex items-center gap-1 font-semibold shrink-0"
                                   >
                                     <Download className="h-3 w-3" /> Save
                                   </a>
@@ -890,7 +1042,7 @@ export default function AdminProducerChatPage() {
                                 <button
                                   type="button"
                                   onClick={() => handleToggleAudio(msg.media_url!)}
-                                  className="h-10 w-10 rounded-full bg-[#2dd4bf] text-[#042f2e] flex items-center justify-center hover:scale-105 transition-transform flex-shrink-0 shadow-md"
+                                  className="h-10 w-10 rounded-full bg-[#2dd4bf] text-[#042f2e] flex items-center justify-center hover:scale-105 transition-transform flex-shrink-0 shadow-md cursor-pointer"
                                 >
                                   {playingAudioUrl === msg.media_url ? (
                                     <Pause className="h-4 w-4" />
@@ -900,14 +1052,16 @@ export default function AdminProducerChatPage() {
                                 </button>
 
                                 <div className="flex-1 min-w-0">
-                                  <div className="flex items-center justify-between text-xs mb-1">
-                                    <span className="font-semibold text-white truncate max-w-[180px]">
+                                  <div className="flex items-center justify-between text-xs mb-1 gap-2">
+                                    <span className="font-semibold text-white truncate max-w-[160px]">
                                       {msg.media_name || 'Audio Track / Voice Message'}
                                     </span>
-                                    <span className="text-[10px] font-mono text-[#2dd4bf]">
+                                    <span className="text-[10px] font-mono text-[#2dd4bf] shrink-0">
                                       {playingAudioUrl === msg.media_url
                                         ? `${Math.floor(audioCurrentTime)}s / ${Math.floor(audioDuration)}s`
-                                        : msg.media_size ? `${Math.round(msg.media_size / 1024 / 1024 * 10) / 10} MB` : 'Audio'}
+                                        : msg.media_size
+                                        ? `${Math.round((msg.media_size / 1024 / 1024) * 10) / 10} MB`
+                                        : 'Audio'}
                                     </span>
                                   </div>
 
@@ -927,7 +1081,7 @@ export default function AdminProducerChatPage() {
                                 <a
                                   href={msg.media_url}
                                   download={msg.media_name || 'audio-track.wav'}
-                                  className="p-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white transition-colors"
+                                  className="p-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white transition-colors shrink-0"
                                   title="Download audio file"
                                 >
                                   <Download className="h-3.5 w-3.5" />
@@ -944,23 +1098,26 @@ export default function AdminProducerChatPage() {
 
                 {/* Staged File Preview Bar */}
                 {stagedFile && (
-                  <div className="px-6 py-2.5 bg-[#0B0E17] border-t border-zinc-800 flex items-center justify-between">
-                    <div className="flex items-center gap-3">
+                  <div className="px-4 sm:px-6 py-2.5 bg-[#0B0E17] border-t border-zinc-800 flex items-center justify-between gap-2 shrink-0">
+                    <div className="flex items-center gap-3 min-w-0">
                       {stagedFileType === 'image' && stagedPreviewUrl ? (
                         <img
                           src={stagedPreviewUrl}
                           alt="Preview"
-                          className="h-12 w-12 rounded object-cover border border-zinc-700"
+                          className="h-10 w-10 sm:h-12 sm:w-12 rounded object-cover border border-zinc-700 shrink-0"
                         />
                       ) : (
-                        <div className="h-12 w-12 rounded bg-zinc-800 border border-zinc-700 flex items-center justify-center text-[#2dd4bf]">
-                          <Music className="h-6 w-6" />
+                        <div className="h-10 w-10 sm:h-12 sm:w-12 rounded bg-zinc-800 border border-zinc-700 flex items-center justify-center text-[#2dd4bf] shrink-0">
+                          <Music className="h-5 w-5 sm:h-6 sm:w-6" />
                         </div>
                       )}
-                      <div>
-                        <p className="text-xs font-semibold text-white truncate max-w-xs">{stagedFile.name}</p>
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-white truncate max-w-[200px] sm:max-w-xs">
+                          {stagedFile.name}
+                        </p>
                         <p className="text-[10px] text-zinc-400">
-                          {Math.round(stagedFile.size / 1024 / 1024 * 10) / 10} MB &bull; {stagedFileType === 'image' ? 'Image file' : 'Audio file'}
+                          {Math.round((stagedFile.size / 1024 / 1024) * 10) / 10} MB &bull;{' '}
+                          {stagedFileType === 'image' ? 'Image file' : 'Audio file'}
                         </p>
                       </div>
                     </div>
@@ -968,7 +1125,7 @@ export default function AdminProducerChatPage() {
                     <button
                       type="button"
                       onClick={handleRemoveStagedFile}
-                      className="p-1.5 rounded-full hover:bg-zinc-800 text-zinc-400 hover:text-white"
+                      className="p-1.5 rounded-full hover:bg-zinc-800 text-zinc-400 hover:text-white shrink-0 cursor-pointer"
                       title="Remove attachment"
                     >
                       <X className="h-4 w-4" />
@@ -979,7 +1136,7 @@ export default function AdminProducerChatPage() {
                 {/* Bottom Input Area */}
                 <form
                   onSubmit={handleSendMessage}
-                  className="p-4 bg-[#090C12] border-t border-zinc-800 flex items-center gap-3"
+                  className="p-3 sm:p-4 bg-[#090C12] border-t border-zinc-800 flex items-center gap-2 sm:gap-3 shrink-0"
                 >
                   <input
                     ref={fileInputRef}
@@ -993,7 +1150,7 @@ export default function AdminProducerChatPage() {
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={sending}
-                    className="p-2.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white transition-colors flex items-center justify-center disabled:opacity-50"
+                    className="p-2.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white transition-colors flex items-center justify-center disabled:opacity-50 shrink-0 cursor-pointer"
                     title="Attach image or audio file"
                   >
                     <Paperclip className="h-4 w-4" />
@@ -1003,24 +1160,24 @@ export default function AdminProducerChatPage() {
                     type="text"
                     value={newMessage}
                     onChange={handleInputChange}
-                    placeholder={`Message ${activeThread.displayName}...`}
+                    placeholder={`Message ${safeText(activeThread.displayName, 'Producer')}...`}
                     disabled={sending}
-                    className="flex-1 px-4 py-2.5 text-xs sm:text-sm bg-[#121620] border border-zinc-800 rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-[#2dd4bf]"
+                    className="flex-1 min-w-0 px-3 sm:px-4 py-2.5 text-xs sm:text-sm bg-[#121620] border border-zinc-800 rounded-xl text-white placeholder-zinc-500 focus:outline-none focus:border-[#2dd4bf]"
                   />
 
                   <button
                     type="submit"
                     disabled={(!newMessage.trim() && !stagedFile) || sending}
-                    className="px-4 py-2.5 rounded-xl bg-[#2dd4bf] text-[#042f2e] text-xs sm:text-sm font-bold hover:bg-[#2dd4bf]/90 transition-all flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed shadow-md"
+                    className="px-3.5 sm:px-4 py-2.5 rounded-xl bg-[#2dd4bf] text-[#042f2e] text-xs sm:text-sm font-bold hover:bg-[#2dd4bf]/90 transition-all flex items-center gap-1.5 sm:gap-2 disabled:opacity-40 disabled:cursor-not-allowed shadow-md shrink-0 cursor-pointer"
                   >
                     {sending ? (
                       <>
                         <Loader2 className="h-4 w-4 animate-spin" />
-                        <span>{uploadingMedia ? 'Uploading...' : 'Sending...'}</span>
+                        <span className="hidden sm:inline">{uploadingMedia ? 'Uploading...' : 'Sending...'}</span>
                       </>
                     ) : (
                       <>
-                        <span>Send</span>
+                        <span className="hidden sm:inline">Send</span>
                         <Send className="h-3.5 w-3.5" />
                       </>
                     )}
@@ -1028,7 +1185,7 @@ export default function AdminProducerChatPage() {
                 </form>
               </>
             ) : (
-              <div className="h-full flex flex-col items-center justify-center text-zinc-500 text-xs">
+              <div className="h-full flex flex-col items-center justify-center text-zinc-500 text-xs p-6 text-center">
                 <MessageSquare className="h-10 w-10 text-zinc-700 mb-3" />
                 <p className="text-base text-zinc-300 font-semibold">Select a conversation</p>
                 <p className="text-zinc-500 text-xs mt-1">Choose a producer from the left to view messages</p>
@@ -1048,7 +1205,7 @@ export default function AdminProducerChatPage() {
             <button
               type="button"
               onClick={() => setLightboxImageUrl(null)}
-              className="absolute -top-10 right-0 p-2 text-white hover:text-zinc-300"
+              className="absolute -top-10 right-0 p-2 text-white hover:text-zinc-300 cursor-pointer"
             >
               <X className="h-6 w-6" />
             </button>
@@ -1073,7 +1230,7 @@ export default function AdminProducerChatPage() {
               <button
                 type="button"
                 onClick={() => setIsNewChatOpen(false)}
-                className="p-1 rounded-md text-zinc-400 hover:text-white"
+                className="p-1 rounded-md text-zinc-400 hover:text-white cursor-pointer"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -1100,42 +1257,49 @@ export default function AdminProducerChatPage() {
                 <p className="p-6 text-center text-zinc-500 text-xs">No producers found</p>
               ) : (
                 allProducers
-                  .filter(
-                    (p) =>
-                      (p.display_name || '').toLowerCase().includes(producerSearch.toLowerCase()) ||
-                      (p.handle || '').toLowerCase().includes(producerSearch.toLowerCase()) ||
-                      (p.email || '').toLowerCase().includes(producerSearch.toLowerCase())
-                  )
-                  .map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => handleStartChatWithProducer(p)}
-                      className="w-full text-left py-2.5 px-3 rounded-lg hover:bg-zinc-900/80 transition-colors flex items-center justify-between gap-3"
-                    >
-                      <div className="flex items-center gap-3">
-                        {p.avatar_url ? (
-                          <img
-                            src={p.avatar_url}
-                            alt={p.display_name}
-                            className="h-8 w-8 rounded-full object-cover border border-zinc-700"
-                          />
-                        ) : (
-                          <div className="h-8 w-8 rounded-full bg-zinc-800 border border-zinc-700 flex items-center justify-center text-white text-xs font-bold">
-                            {(p.display_name || p.handle || p.email || 'P').charAt(0).toUpperCase()}
+                  .filter((p) => {
+                    if (!p) return false;
+                    const q = safeText(producerSearch).toLowerCase();
+                    return (
+                      safeText(p.display_name).toLowerCase().includes(q) ||
+                      safeText(p.handle).toLowerCase().includes(q) ||
+                      safeText(p.email).toLowerCase().includes(q)
+                    );
+                  })
+                  .map((p) => {
+                    const cleanHandle = safeText(p.handle).replace(/^@/, '');
+                    const label = safeText(p.display_name || p.handle || p.email, 'Producer');
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => handleStartChatWithProducer(p)}
+                        className="w-full text-left py-2.5 px-3 rounded-lg hover:bg-zinc-900/80 transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          {p.avatar_url ? (
+                            <img
+                              src={p.avatar_url}
+                              alt={label}
+                              className="h-8 w-8 rounded-full object-cover border border-zinc-700 shrink-0"
+                            />
+                          ) : (
+                            <div className="h-8 w-8 rounded-full bg-zinc-800 border border-zinc-700 flex items-center justify-center text-white text-xs font-bold shrink-0">
+                              {safeInitial(label)}
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-white truncate">{label}</p>
+                            <p className="text-[10px] text-zinc-400 font-mono truncate">
+                              @{cleanHandle || 'creator'} {p.email ? `• ${p.email}` : ''}
+                            </p>
                           </div>
-                        )}
-                        <div>
-                          <p className="text-xs font-semibold text-white">{p.display_name || p.handle || p.email || 'Producer'}</p>
-                          <p className="text-[10px] text-zinc-400 font-mono">
-                            @{p.handle ? p.handle.replace(/^@/, '') : 'creator'} {p.email ? `• ${p.email}` : ''}
-                          </p>
                         </div>
-                      </div>
 
-                      <span className="text-[10px] text-[#2dd4bf] font-bold">Message &rarr;</span>
-                    </button>
-                  ))
+                        <span className="text-[10px] text-[#2dd4bf] font-bold shrink-0">Message &rarr;</span>
+                      </button>
+                    );
+                  })
               )}
             </div>
           </div>
@@ -1144,4 +1308,3 @@ export default function AdminProducerChatPage() {
     </AdminShell>
   );
 }
-

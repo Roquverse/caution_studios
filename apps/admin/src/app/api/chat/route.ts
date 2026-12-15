@@ -70,16 +70,30 @@ export async function GET(req: NextRequest) {
     const profileMap = new Map<string, any>();
     (profilesData || []).forEach((p) => profileMap.set(p.id, p));
 
-    // 5. Fetch auth users to get emails and metadata
-    let emailMap: Record<string, { email: string; name?: string }> = {};
+    // 5. Fetch auth users (paginated) to get emails and metadata
+    const emailMap: Record<string, { email: string; name?: string }> = {};
     try {
-      const { data: authUsers } = await supabase.auth.admin.listUsers();
-      (authUsers?.users || []).forEach((u) => {
-        if (u.id) {
-          const metaName = u.user_metadata?.name || u.user_metadata?.full_name || u.user_metadata?.display_name;
-          emailMap[u.id] = { email: u.email || '', name: metaName };
+      let page = 1;
+      const perPage = 1000;
+      let hasMore = true;
+      while (hasMore) {
+        const { data: authUsers, error: authListErr } = await supabase.auth.admin.listUsers({
+          page,
+          perPage
+        });
+        const list = authUsers?.users || [];
+        list.forEach((u) => {
+          if (u.id) {
+            const metaName = u.user_metadata?.name || u.user_metadata?.full_name || u.user_metadata?.display_name;
+            emailMap[u.id] = { email: u.email || '', name: metaName };
+          }
+        });
+        if (authListErr || list.length < perPage) {
+          hasMore = false;
+        } else {
+          page += 1;
         }
-      });
+      }
     } catch (e) {
       console.warn('Could not list auth users in /api/chat:', e);
     }
