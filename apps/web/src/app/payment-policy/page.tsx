@@ -333,12 +333,12 @@ export default function PaymentPolicyPage() {
           <div className="space-y-2 pt-2">
             <h3 className="text-sm font-bold text-white">3.3 Monthly Calculation & Rollover Policy</h3>
             <p className="text-xs sm:text-sm text-gray-300 leading-relaxed">
-              Qualifying downloads are counted during each calendar month, from the first day through the last day. Each complete block of 10,000 qualifying downloads earns ₦30,000.
+              Qualifying downloads are counted during each calendar month, from the first day through the last day. Each complete block of 1,000 qualifying downloads earns ₦30,000.
             </p>
             <div className="p-4 rounded-xl bg-white/5 border border-white/10 text-xs sm:text-sm text-gray-300 space-y-1">
               <span className="text-[#E8B896] font-bold block uppercase tracking-wider text-[11px]">Rollover Example:</span>
               <p>
-                If a producer generates <strong>25,000 qualifying downloads</strong> during a calendar month, the producer earns <strong>₦60,000</strong> for the first 20,000 downloads. The remaining <strong>5,000 qualifying downloads will roll over</strong> toward the next 10,000-download milestone in the following month!
+                If a producer generates <strong>2,500 qualifying downloads</strong> during a calendar month, the producer earns <strong>₦60,000</strong> for the first 2,000 downloads. The remaining <strong>500 qualifying downloads will roll over</strong> toward the next 1,000-download milestone in the following month!
               </p>
             </div>
           </div>
@@ -414,7 +414,7 @@ export default function PaymentPolicyPage() {
               ✓ Qualifying free download milestones
             </div>
             <div className="p-3 rounded-lg bg-white/5 border border-white/5 text-xs text-gray-300">
-              ✓ Monthly incentive rewards (₦30k per 10k)
+              ✓ Monthly incentive rewards (₦30,000 per 1,000 downloads)
             </div>
             <div className="p-3 rounded-lg bg-white/5 border border-white/5 text-xs text-gray-300">
               ✓ Net revenue after commissions

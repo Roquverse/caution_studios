@@ -42,7 +42,7 @@ function formatDbBeat(b: any) {
   const plays = Number(b.play_count || 0);
   const downloads = Number(b.free_commercial_downloads_count || b.downloads_count || b.download_count || 0);
   const combinedActivity = plays + downloads;
-  const thresholdPct = Math.min(100, Math.round((combinedActivity / 10000) * 100));
+  const thresholdPct = Math.min(100, Math.round((combinedActivity / 1000) * 100));
 
   const hasPaidPremium = Boolean(premium && premium.enabled !== false && Number(premium.price_cents) > 100);
   const hasPaidExclusive = Boolean(exclusive && exclusive.enabled !== false && Number(exclusive.price_cents) > 100);
@@ -250,7 +250,7 @@ export default function BeatsCatalogPage() {
     : (totalSalesEarningsNgn > 0 ? totalSalesEarningsNgn : computedSalesFromBeatsNgn);
 
   const combinedActivity = totalPlays + totalDownloads;
-  const thresholdPct = Math.min(100, Math.round((combinedActivity / 10000) * 100));
+  const thresholdPct = Math.min(100, Math.round((combinedActivity / 1000) * 100));
 
   return (
     <CreatorShell>
@@ -400,16 +400,16 @@ export default function BeatsCatalogPage() {
           </div>
         </div>
 
-        {/* Card 4: 10,000 Monthly Downloads Incentive */}
+        {/* Card 4: 1,000 Monthly Downloads Incentive */}
         <div className="relative rounded-2xl border border-white/[0.06] bg-[#13151b] p-5 shadow-lg flex flex-col justify-between overflow-hidden group hover:border-white/[0.12] transition-colors">
           <div>
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs text-amber-400 font-bold">
                 <Crown className="h-4 w-4 fill-amber-400/20" />
-                <span>10,000 Monthly Downloads Goal</span>
+                <span>1,000 Monthly Downloads Goal</span>
               </div>
               <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 font-mono">
-                {monthlyThresholdPct}% to 10k
+                {monthlyThresholdPct}% to 1k
               </span>
             </div>
             <div className="mt-2 flex items-baseline gap-1.5">
@@ -417,7 +417,7 @@ export default function BeatsCatalogPage() {
                 {monthlyDownloadsCount.toLocaleString()}
               </span>
               <span className="text-xs font-mono text-gray-500">
-                / 10,000 monthly downloads
+                / 1,000 monthly downloads
               </span>
             </div>
           </div>

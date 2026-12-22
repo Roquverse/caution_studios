@@ -386,7 +386,7 @@ export default function PayoutsPage() {
               <span className="text-xs font-medium text-zinc-400 block">Monthly Downloads Incentive</span>
               <div className="mt-2">
                 <span className="text-2xl font-bold font-mono text-emerald-400">
-                  {monthlyDownloadsCount.toLocaleString()} / 10k
+                  {monthlyDownloadsCount.toLocaleString()} / 1,000
                 </span>
               </div>
               <p className="text-[11px] text-amber-300 mt-1 font-mono">

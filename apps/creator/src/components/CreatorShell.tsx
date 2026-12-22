@@ -34,6 +34,27 @@ interface CreatorShellProps {
   activePath?: string;
 }
 
+type RoleProfile = { primary_role?: string | null; roles?: string[] | null } | null;
+
+function canAccessCreatorPortal(profile: RoleProfile, meta: any): boolean {
+  const roles = Array.isArray(profile?.roles) ? profile.roles.map((r) => String(r).toLowerCase()) : [];
+  const primary = String(profile?.primary_role || '').toLowerCase();
+  if (primary === 'admin' || roles.includes('admin')) return true;
+  if (primary === 'producer' || roles.includes('producer')) return true;
+  if (profile) return false;
+  const metaPrimary = String(meta?.primary_role || meta?.role || '').toLowerCase();
+  const metaRoles: string[] = Array.isArray(meta?.roles) ? meta.roles.map((r: any) => String(r).toLowerCase()) : [];
+  return metaPrimary === 'producer' || metaPrimary === 'admin' || metaRoles.includes('producer') || metaRoles.includes('admin');
+}
+
+function artistAppUrl(): string {
+  if (process.env.NEXT_PUBLIC_USER_URL) return process.env.NEXT_PUBLIC_USER_URL;
+  if (typeof window !== 'undefined' && window.location.hostname.includes('cautionstudioz.com')) {
+    return 'https://app.cautionstudioz.com';
+  }
+  return 'http://localhost:3002';
+}
+
 export function CreatorShell({ children, activePath }: CreatorShellProps) {
   const pathname = usePathname() || activePath || '/';
   const router = useRouter();
@@ -110,40 +131,19 @@ export function CreatorShell({ children, activePath }: CreatorShellProps) {
         }
 
         if (session?.user) {
-          // Verify user role
-          const meta = session.user.user_metadata || {};
-          const primaryRole = meta.primary_role || meta.role;
-          const userRoles: string[] = Array.isArray(meta.roles) ? meta.roles : (primaryRole ? [primaryRole] : []);
-          let isAllowed =
-            primaryRole === 'producer' ||
-            userRoles.includes('producer') ||
-            primaryRole === 'admin' ||
-            userRoles.includes('admin') ||
-            session.user.email?.toLowerCase().includes('admin') ||
-            session.user.email?.toLowerCase().includes('producer');
-
-          // Always fetch full profile from DB
           const { data: profile } = await supabase
             .from('profiles')
             .select('*')
             .eq('id', session.user.id)
             .maybeSingle();
 
-          if (profile && isMounted) {
-            setProducerProfile(profile);
+          if (!canAccessCreatorPortal(profile, session.user.user_metadata)) {
+            window.location.replace(artistAppUrl());
+            return;
           }
 
-          if (!isAllowed) {
-            const isDbAllowed =
-              profile?.primary_role === 'producer' ||
-              profile?.primary_role === 'admin' ||
-              (profile?.roles && (profile.roles.includes('producer') || profile.roles.includes('admin')));
-
-            if (!isDbAllowed) {
-              await supabase.auth.signOut();
-              router.replace('/login?error=artist_restricted');
-              return;
-            }
+          if (profile && isMounted) {
+            setProducerProfile(profile);
           }
 
           if (isMounted) setCreatorUser(session.user);
@@ -162,13 +162,19 @@ export function CreatorShell({ children, activePath }: CreatorShellProps) {
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
       if (session?.user) {
-        setCreatorUser(session.user);
         const { data: p } = await supabase
           .from('profiles')
           .select('*')
           .eq('id', session.user.id)
           .maybeSingle();
-        if (p && isMounted) setProducerProfile(p);
+        if (!canAccessCreatorPortal(p, session.user.user_metadata)) {
+          window.location.replace(artistAppUrl());
+          return;
+        }
+        if (isMounted) {
+          setCreatorUser(session.user);
+          if (p) setProducerProfile(p);
+        }
       } else if (event === 'SIGNED_OUT') {
         setCreatorUser(null);
         setProducerProfile(null);
@@ -226,7 +232,7 @@ export function CreatorShell({ children, activePath }: CreatorShellProps) {
       label: 'Downloads & Rewards',
       href: '/streaming',
       icon: Download,
-      badge: '10k Goal'
+      badge: '1k Goal'
     },
     {
       label: 'Licenses & Sales',

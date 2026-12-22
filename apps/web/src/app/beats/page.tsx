@@ -528,7 +528,7 @@ function BeatsContent() {
                   Earn ₦30,000 Per 10k Downloads &amp; Get Free Studio Sponsorship
                 </h2>
                 <p className="text-xs sm:text-sm text-gray-300 leading-relaxed">
-                  <strong className="text-teal-300">For Producers:</strong> Make your beats available for free commercial streaming and downloads. Caution Studio pays an automated <span className="text-teal-300 font-bold">₦30,000 royalty payout per 10,000 qualifying downloads</span> for each beat in this section.
+                  <strong className="text-teal-300">For Producers:</strong> Make your beats available for free commercial streaming and downloads. Caution Studio pays an automated <span className="text-teal-300 font-bold">₦30,000 royalty payout per 1,000 qualifying downloads</span> for each beat in this section.
                 </p>
                 <p className="text-xs sm:text-sm text-gray-300 leading-relaxed">
                   <strong className="text-teal-300">For Upcoming Artists:</strong> Stream any free beat and record your vocal ideas in our in-browser <span className="text-teal-300 font-bold">Caution Soundstage</span>. Export high-quality audio for TikTok and Instagram Reels, and submit your take directly to Caution Studioz. We pick talented artists to receive <span className="text-teal-300 font-bold">Free Full Studio Sessions, Vocal Mixing, and Artist Development Support</span>!

@@ -290,7 +290,7 @@ export default function CreatorSettingsPage() {
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-zinc-400">Verification:</span>
                   <span className={isVerified ? "text-emerald-400 font-bold" : "text-amber-300 font-semibold font-mono"}>
-                    {isVerified ? 'Verified Producer' : `${totalDownloads.toLocaleString()} / 10,000 downloads`}
+                    {isVerified ? 'Verified Producer' : `${totalDownloads.toLocaleString()} / 1,000 downloads`}
                   </span>
                 </div>
               </div>

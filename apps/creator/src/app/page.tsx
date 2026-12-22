@@ -117,10 +117,10 @@ export default function CreatorDashboardPage() {
   const [withdrawSuccess, setWithdrawSuccess] = useState(false);
   const [withdrawError, setWithdrawError] = useState('');
 
-  const downloadThreshold = 10000;
+  const downloadThreshold = 1000;
   const [monthlyDownloadsCount, setMonthlyDownloadsCount] = useState(0);
   const [monthlyThresholdPct, setMonthlyThresholdPct] = useState(0);
-  const [monthlyDownloadsRemaining, setMonthlyDownloadsRemaining] = useState(10000);
+  const [monthlyDownloadsRemaining, setMonthlyDownloadsRemaining] = useState(1000);
   const combinedActivityCount = totalPlaysCount + totalDownloadsCount;
 
   useEffect(() => {
@@ -182,7 +182,7 @@ export default function CreatorDashboardPage() {
           setMonthlyDownloadsCount(Number(data.monthlyDownloadsCount) || 0);
           setMonthlyThresholdPct(Number(data.monthlyThresholdPct) || 0);
           setMonthlyDownloadsRemaining(
-            Number(data.monthlyDownloadsRemaining ?? Math.max(0, 10000 - Number(data.monthlyDownloadsCount || 0)))
+            Number(data.monthlyDownloadsRemaining ?? Math.max(0, 1000 - Number(data.monthlyDownloadsCount || 0)))
           );
           setDownloadRewardNgn(Number(data.downloadRewardNgn) || 0);
 
@@ -225,7 +225,7 @@ export default function CreatorDashboardPage() {
               key: b.musical_key || 'C Minor',
               plays: playsCount,
               downloads: dlCount,
-              earnedNgn: Math.floor((playsCount + dlCount) / 10000) * 30000,
+              earnedNgn: Math.floor((playsCount + dlCount) / 1000) * 30000,
               coverUrl: b.cover_url || '/images/studio_mixing_console.jpg',
               audioUrl: audioKey ? (audioKey.startsWith('http') || audioKey.startsWith('/') ? audioKey : `/api/media/${audioKey}`) : '',
               status: b.status || 'live',
@@ -490,7 +490,7 @@ export default function CreatorDashboardPage() {
                 </span>
               </div>
               <p className="text-xs text-zinc-400 mt-3 leading-relaxed">
-                Zero subscription fees active. You keep 80% on all beat sales and earn ₦30,000 per 10,000 plays &amp; downloads.
+                Zero subscription fees active. You keep 80% on all beat sales and earn ₦30,000 per 1,000 downloads.
               </p>
               <div className="mt-3 pt-3 border-t border-zinc-800/80 flex items-center justify-between text-xs font-mono">
                 <span className="text-zinc-500">Trial Period:</span>
@@ -528,20 +528,20 @@ export default function CreatorDashboardPage() {
                     </span>
                     <span className="text-zinc-600">•</span>
                     <span className="text-zinc-400">
-                      This Month: <strong className="text-white">{monthlyDownloadsCount.toLocaleString()} / 10,000</strong>
+                      This Month: <strong className="text-white">{monthlyDownloadsCount.toLocaleString()} / 1,000</strong>
                     </span>
                   </div>
                 </div>
 
                 <p className="text-xs text-zinc-400 mt-2 leading-relaxed">
-                  All downloads across your catalog count collectively towards your <strong className="text-zinc-200">10,000 Monthly Download Incentive (₦30,000 royalty payout)</strong> and the <strong className="text-zinc-200">Verified Producer</strong> checkmark. The monthly incentive count resets to zero at the start of each month; your lifetime plays and downloads are permanently preserved.
+                  All downloads across your catalog count collectively towards your <strong className="text-zinc-200">1,000 Monthly Download Incentive (₦30,000 royalty payout)</strong> and the <strong className="text-zinc-200">Verified Producer</strong> checkmark. The monthly incentive count resets to zero at the start of each month; your lifetime plays and downloads are permanently preserved.
                 </p>
               </div>
 
               <div className="mt-4 space-y-2">
                 <div className="flex justify-between text-xs font-mono">
                   <span className="text-zinc-400">
-                    Monthly Downloads Progress ({monthlyDownloadsCount.toLocaleString()} / 10,000 downloads)
+                    Monthly Downloads Progress ({monthlyDownloadsCount.toLocaleString()} / 1,000 downloads)
                   </span>
                   <span className="text-white font-bold">{monthlyThresholdPct}% Completed</span>
                 </div>
@@ -552,7 +552,7 @@ export default function CreatorDashboardPage() {
                   />
                 </div>
                 <div className="flex items-center justify-between text-[11px] text-zinc-500 pt-1">
-                  <span>Goal: 10,000 downloads / month across all uploads (₦30,000 payout · Resets monthly)</span>
+                  <span>Goal: 1,000 downloads / month across all uploads (₦30,000 payout · Resets monthly)</span>
                   <Link href="/streaming" className="text-[#e53935] hover:underline flex items-center gap-1">
                     <span>View Monthly Incentive Telemetry</span>
                     <ArrowRight className="h-3 w-3" />
@@ -635,7 +635,7 @@ export default function CreatorDashboardPage() {
               <p className="text-[11px] text-zinc-500 mt-1">
                 {downloadRewardNgn > 0
                   ? `₦${downloadRewardNgn.toLocaleString()} reward earned`
-                  : `${combinedActivityCount.toLocaleString()} / 10k pay threshold`}
+                  : `${combinedActivityCount.toLocaleString()} / 1,000 download goal`}
               </p>
             </div>
 
@@ -813,7 +813,7 @@ export default function CreatorDashboardPage() {
               <div className="flex items-center justify-between pb-3 border-b border-zinc-800">
                 <div>
                   <h3 className="text-sm font-semibold text-white">Top Played &amp; Downloaded Beats</h3>
-                  <p className="text-xs text-zinc-400">Plays &amp; downloads towards ₦30,000 / 10k threshold</p>
+                  <p className="text-xs text-zinc-400">Downloads towards ₦30,000 / 1,000 download goal</p>
                 </div>
                 <Link href="/streaming" className="text-xs text-[#e53935] hover:underline">
                   Details
@@ -859,7 +859,7 @@ export default function CreatorDashboardPage() {
                         <span className="text-xs font-bold text-[#e53935] block">
                           {(beat.plays + beat.downloads).toLocaleString()}
                         </span>
-                        <span className="text-[10px] text-zinc-500 block">/ 10,000</span>
+                        <span className="text-[10px] text-zinc-500 block">/ 1,000</span>
                       </div>
                     </div>
                   ))}

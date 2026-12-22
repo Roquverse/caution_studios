@@ -46,12 +46,12 @@ export async function GET(req: NextRequest) {
         totalPlaysCount: 0,
         totalDownloadsCount: 0,
         monthlyDownloadsCount: 0,
-        monthlyDownloadThreshold: 10000,
+        monthlyDownloadThreshold: 1000,
         monthlyThresholdPct: 0,
-        monthlyDownloadsRemaining: 10000,
+        monthlyDownloadsRemaining: 1000,
         currentMonthPeriod: new Date().toISOString().slice(0, 7) + '-01',
         downloadRewardNgn: 0,
-        thresholdRemaining: 10000,
+        thresholdRemaining: 1000,
         trialDaysRemaining: 0,
         beats: [],
         purchases: []
@@ -121,7 +121,7 @@ export async function GET(req: NextRequest) {
       ? Number(currentMonthRecord.qualifying_downloads || 0)
       : 0;
 
-    const monthlyDownloadThreshold = 10000;
+    const monthlyDownloadThreshold = 1000;
     const monthlyThresholdPct = Math.min(
       100,
       Number(((monthlyDownloadsCount / monthlyDownloadThreshold) * 100).toFixed(2))
@@ -284,7 +284,7 @@ export async function GET(req: NextRequest) {
       monthlyDownloadsRemaining,
       currentMonthPeriod,
       combinedActivityCount,
-      payThreshold: 10000,
+      payThreshold: 1000,
       downloadRewardNgn,
       totalSalesEarningsNgn,
       totalEarningsNgn,

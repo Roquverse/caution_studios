@@ -10,6 +10,19 @@ const ADMIN_PORTAL_URL = process.env.NEXT_PUBLIC_ADMIN_URL || 'https://admin.cau
 const CREATOR_PORTAL_URL = process.env.NEXT_PUBLIC_CREATOR_URL || 'https://creator.cautionstudioz.com';
 const WEB_URL = process.env.NEXT_PUBLIC_WEB_URL || 'https://cautionstudioz.com';
 
+type RoleProfile = { primary_role?: string | null; roles?: string[] | null } | null;
+
+function canAccessCreatorPortal(profile: RoleProfile, meta: any): boolean {
+  const roles = Array.isArray(profile?.roles) ? profile.roles.map((r) => String(r).toLowerCase()) : [];
+  const primary = String(profile?.primary_role || '').toLowerCase();
+  if (primary === 'admin' || roles.includes('admin')) return true;
+  if (primary === 'producer' || roles.includes('producer')) return true;
+  if (profile) return false;
+  const metaPrimary = String(meta?.primary_role || meta?.role || '').toLowerCase();
+  const metaRoles: string[] = Array.isArray(meta?.roles) ? meta.roles.map((r: any) => String(r).toLowerCase()) : [];
+  return metaPrimary === 'producer' || metaPrimary === 'admin' || metaRoles.includes('producer') || metaRoles.includes('admin');
+}
+
 export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -34,19 +47,24 @@ export default function LoginPage() {
         return;
       }
 
-      const role = data?.user?.user_metadata?.primary_role || data?.user?.user_metadata?.role;
-      const isProducer =
-        role === 'producer' ||
-        (data?.user?.user_metadata?.roles || []).includes('producer') ||
-        email.toLowerCase().includes('producer') ||
-        email.toLowerCase().includes('creator');
+      let profile: RoleProfile = null;
+      if (data.user?.id) {
+        const { data: profileRow } = await supabase
+          .from('profiles')
+          .select('primary_role, roles')
+          .eq('id', data.user.id)
+          .maybeSingle();
+        profile = profileRow;
+      }
+      const isCreatorUser = canAccessCreatorPortal(profile, data.user?.user_metadata);
+      const isAdminEmail = email.toLowerCase().includes('admin');
 
       const urlParams = new URLSearchParams(window.location.search);
       const redirectParam = urlParams.get('redirect');
 
-      const defaultTarget = email.toLowerCase().includes('admin')
+      const defaultTarget = isAdminEmail
         ? ADMIN_PORTAL_URL
-        : isProducer
+        : isCreatorUser
         ? CREATOR_PORTAL_URL
         : USER_PORTAL_URL;
 
@@ -62,7 +80,12 @@ export default function LoginPage() {
             parsedRedirect.pathname.startsWith('/register') ||
             parsedRedirect.pathname.startsWith('/signin') ||
             parsedRedirect.pathname.startsWith('/signup');
-          if (!isAuthOrigin && !isAuthPath) {
+          const creatorDestination =
+            parsedRedirect.hostname.startsWith('creator.') ||
+            parsedRedirect.origin === new URL(CREATOR_PORTAL_URL).origin;
+          if (!isCreatorUser && creatorDestination) {
+            targetUrl = USER_PORTAL_URL;
+          } else if (!isAuthOrigin && !isAuthPath) {
             targetUrl = parsedRedirect.toString();
           }
         } catch {

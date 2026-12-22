@@ -36,12 +36,12 @@ export default function StreamingRoyaltiesPage() {
   const [totalDownloadsCount, setTotalDownloadsCount] = useState(0);
   const [monthlyDownloadsCount, setMonthlyDownloadsCount] = useState(0);
   const [monthlyThresholdPct, setMonthlyThresholdPct] = useState(0);
-  const [monthlyDownloadsRemaining, setMonthlyDownloadsRemaining] = useState(10000);
+  const [monthlyDownloadsRemaining, setMonthlyDownloadsRemaining] = useState(1000);
   const [rewardAmountNgn, setRewardAmountNgn] = useState(0);
   const [isVerified, setIsVerified] = useState(false);
   const [downloadTracks, setDownloadTracks] = useState<DownloadTrackRow[]>([]);
 
-  const downloadThreshold = 10000;
+  const downloadThreshold = 1000;
 
   useEffect(() => {
     let isMounted = true;
@@ -86,7 +86,7 @@ export default function StreamingRoyaltiesPage() {
             setMonthlyDownloadsCount(Number(payload.monthlyDownloadsCount || 0));
             setMonthlyThresholdPct(Number(payload.monthlyThresholdPct || 0));
             setMonthlyDownloadsRemaining(
-              Number(payload.monthlyDownloadsRemaining ?? Math.max(0, 10000 - Number(payload.monthlyDownloadsCount || 0)))
+              Number(payload.monthlyDownloadsRemaining ?? Math.max(0, 1000 - Number(payload.monthlyDownloadsCount || 0)))
             );
             setRewardAmountNgn(Number(payload.downloadRewardNgn || 0));
 
@@ -140,7 +140,7 @@ export default function StreamingRoyaltiesPage() {
           );
           setTotalPlaysCount(totalPlays);
           setTotalDownloadsCount(totalDownloads);
-          const computedReward = Math.floor((totalPlays + totalDownloads) / 10000) * 30000;
+          const computedReward = Math.floor((totalPlays + totalDownloads) / 1000) * 30000;
           setRewardAmountNgn(computedReward);
 
           const mappedTracks: DownloadTrackRow[] = userBeats.map((b) => {
@@ -181,14 +181,14 @@ export default function StreamingRoyaltiesPage() {
             Plays &amp; Download Pay Threshold &amp; Partner Verification
           </h1>
           <p className="text-xs text-zinc-400 mt-0.5">
-            Track live beat plays and qualifying beat downloads to unlock the ₦30,000 reward per 10k milestone &amp; Verified Producer badge
+            Track live beat plays and qualifying beat downloads to unlock the ₦30,000 reward per 1,000 downloads &amp; Verified Producer badge
           </p>
         </div>
 
         <div className="flex items-center gap-2">
           <span className="px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-mono font-semibold flex items-center gap-1.5">
             <Gift className="h-3.5 w-3.5" />
-            <span>₦30,000 / 10k Pay Threshold Active</span>
+            <span>₦30,000 / 1k Pay Threshold Active</span>
           </span>
         </div>
       </div>
@@ -221,10 +221,10 @@ export default function StreamingRoyaltiesPage() {
                   )}
                 </div>
                 <h2 className="text-xl font-bold text-white mt-1.5">
-                  {isVerified ? 'You Are a Caution Verified Producer!' : '10,000 Monthly Downloads Incentive'}
+                  {isVerified ? 'You Are a Caution Verified Producer!' : '1,000 Monthly Downloads Incentive'}
                 </h2>
                 <p className="text-xs text-zinc-400 mt-1 max-w-2xl leading-relaxed">
-                  Earn <strong>₦30,000 in royalties per 10,000 collective downloads across all your uploads each month</strong>. Downloads count collectively from your entire catalog and reset to zero at the beginning of each calendar month. Initial lifetime plays and downloads are permanently preserved.
+                  Earn <strong>₦30,000 in royalties per 1,000 collective downloads across all your uploads each month</strong>. Downloads count collectively from your entire catalog and reset to zero at the beginning of each calendar month. Initial lifetime plays and downloads are permanently preserved.
                 </p>
               </div>
 
@@ -251,7 +251,7 @@ export default function StreamingRoyaltiesPage() {
                     {monthlyDownloadsCount.toLocaleString()}
                   </span>
                   <span className="text-[11px] text-amber-300 block">
-                    / 10,000 monthly
+                    / 1,000 monthly
                   </span>
                 </div>
               </div>
@@ -262,8 +262,8 @@ export default function StreamingRoyaltiesPage() {
               <div className="flex justify-between items-center text-xs font-mono">
                 <span className="text-zinc-300">
                   {isVerified || monthlyDownloadsCount >= downloadThreshold
-                    ? '10,000 Monthly Downloads Milestone Reached (100%)'
-                    : `${monthlyDownloadsCount.toLocaleString()} / 10,000 monthly downloads (Collective across all uploads) — ${monthlyDownloadsRemaining.toLocaleString()} remaining this month to unlock ₦30,000`}
+                    ? '1,000 Monthly Downloads Milestone Reached (100%)'
+                    : `${monthlyDownloadsCount.toLocaleString()} / 1,000 monthly downloads (Collective across all uploads) — ${monthlyDownloadsRemaining.toLocaleString()} remaining this month to unlock ₦30,000`}
                 </span>
                 <span className="text-white font-bold">{monthlyThresholdPct}%</span>
               </div>
@@ -280,7 +280,7 @@ export default function StreamingRoyaltiesPage() {
                   <CheckCircle2 className="h-4 w-4 text-[#e53935] shrink-0" />
                   <div className="text-xs">
                     <span className="font-semibold text-zinc-200 block">₦30,000 Monthly Cash Reward</span>
-                    <span className="text-zinc-500 text-[10px]">Paid on 10k monthly collective downloads</span>
+                    <span className="text-zinc-500 text-[10px]">Paid on 1k monthly collective downloads</span>
                   </div>
                 </div>
 
@@ -336,7 +336,7 @@ export default function StreamingRoyaltiesPage() {
                 <span className="text-2xl font-bold font-mono text-white">{monthlyThresholdPct}%</span>
               </div>
               <p className="text-[11px] text-amber-300 mt-1">
-                {monthlyDownloadsCount.toLocaleString()} / 10,000 monthly downloads
+                {monthlyDownloadsCount.toLocaleString()} / 1,000 monthly downloads
               </p>
             </div>
 
@@ -346,7 +346,7 @@ export default function StreamingRoyaltiesPage() {
                 <Zap className="h-4 w-4 text-amber-300" />
               </div>
               <div className="mt-2">
-                <span className="text-2xl font-bold font-mono text-white">₦30,000 / 10k</span>
+                <span className="text-2xl font-bold font-mono text-white">₦30,000 / 1k</span>
               </div>
               <p className="text-[11px] text-zinc-500 mt-1">Earned: ₦{rewardAmountNgn.toLocaleString()}</p>
             </div>
@@ -357,7 +357,7 @@ export default function StreamingRoyaltiesPage() {
             <div className="flex items-center justify-between mb-4">
               <div>
                 <h3 className="text-sm font-semibold text-white mb-0.5">Per-Track Plays &amp; Download Performance</h3>
-                <p className="text-xs text-zinc-400">Plays and downloads accumulated towards the 10k pay threshold (₦30,000 reward)</p>
+                <p className="text-xs text-zinc-400">Plays and downloads accumulated towards the 1k pay threshold (₦30,000 reward)</p>
               </div>
               <Link
                 href="/beats/upload"

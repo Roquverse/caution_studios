@@ -388,6 +388,65 @@ const peaksCache = new Map<string, number[]>();
 const peaksFailed = new Set<string>();
 let sharedDecodeCtx: AudioContext | null = null;
 
+// Where the vocal is actually audible inside a take, as ratios of the file length.
+// Leading and trailing silence (record armed before the singer starts, or left running
+// after they stop) is excluded so a bounce does not cover the whole beat.
+const activityCache = new Map<string, { startRatio: number; endRatio: number }>();
+const activityListeners = new Set<() => void>();
+
+function measureVocalActivity(audio: AudioBuffer): { startRatio: number; endRatio: number } {
+  const length = audio.length;
+  if (length < 8) return { startRatio: 0, endRatio: 1 };
+  const channels: Float32Array[] = [];
+  for (let c = 0; c < audio.numberOfChannels; c++) channels.push(audio.getChannelData(c));
+  const win = Math.max(1, Math.floor(audio.sampleRate * 0.03));
+  const step = Math.max(1, Math.floor(win / 24));
+  const windowPeaks: number[] = [];
+  let maxPeak = 0;
+  for (let i = 0; i < length; i += win) {
+    let peak = 0;
+    const end = Math.min(length, i + win);
+    for (let j = i; j < end; j += step) {
+      for (let c = 0; c < channels.length; c++) {
+        const v = Math.abs(channels[c][j]);
+        if (v > peak) peak = v;
+      }
+    }
+    if (peak > maxPeak) maxPeak = peak;
+    windowPeaks.push(peak);
+  }
+  if (maxPeak < 0.004 || windowPeaks.length < 2) return { startRatio: 0, endRatio: 1 };
+  // Relative to the take's own peak so boosted room tone stays below the vocal.
+  const thresh = Math.max(0.02, maxPeak * 0.14);
+  let run = 0;
+  let first = -1;
+  let last = -1;
+  for (let w = 0; w < windowPeaks.length; w++) {
+    if (windowPeaks[w] >= thresh) {
+      run++;
+      if (run >= 2) {
+        if (first < 0) first = w - 1;
+        last = w;
+      }
+    } else {
+      run = 0;
+    }
+  }
+  if (first < 0 || last < first) return { startRatio: 0, endRatio: 1 };
+  const pad = 2;
+  const startSample = Math.max(0, (first - pad) * win);
+  const endSample = Math.min(length, (last + 1 + pad) * win);
+  const startRatio = startSample / length;
+  const endRatio = endSample / length;
+  // Ignore a lone click, but keep a short hook on a long beat.
+  if ((endSample - startSample) / audio.sampleRate < 0.2) return { startRatio: 0, endRatio: 1 };
+  return { startRatio, endRatio };
+}
+
+function notifyActivity() {
+  activityListeners.forEach((fn) => fn());
+}
+
 function useAudioPeaks(url?: string | null, resolution = 200) {
   const [peaks, setPeaks] = useState<number[] | null>(url ? peaksCache.get(url) || null : null);
 
@@ -397,7 +456,7 @@ function useAudioPeaks(url?: string | null, resolution = 200) {
       return;
     }
     const cached = peaksCache.get(url);
-    if (cached) {
+    if (cached && activityCache.has(url)) {
       setPeaks(cached);
       return;
     }
@@ -414,6 +473,8 @@ function useAudioPeaks(url?: string | null, resolution = 200) {
         if (!Ctx) return;
         if (!sharedDecodeCtx) sharedDecodeCtx = new Ctx();
         const audio = await sharedDecodeCtx!.decodeAudioData(buf.slice(0));
+        activityCache.set(url, measureVocalActivity(audio));
+        notifyActivity();
         const ch = audio.getChannelData(0);
         const block = Math.floor(ch.length / resolution);
         if (block < 1) return;
@@ -442,6 +503,30 @@ function useAudioPeaks(url?: string | null, resolution = 200) {
   }, [url, resolution]);
 
   return peaks;
+}
+
+function trackExportBounds(
+  t: StudioVocalTrack,
+  activity: { startRatio: number; endRatio: number } | null
+): { start: number; end: number } | null {
+  if (!t.vocalBlob || !(t.durationSeconds > 0)) return null;
+  const fileDur = t.durationSeconds;
+  const rate = Math.max(0.75, Math.min(1.25, t.playbackRate ?? 1));
+  const trimIn = Math.max(0, Math.min(fileDur - 0.05, t.trimStartSec ?? 0));
+  const trimOut = Math.max(trimIn + 0.1, Math.min(fileDur, t.trimEndSec ?? fileDur));
+  let srcIn = trimIn;
+  let srcOut = trimOut;
+  if (activity) {
+    const clippedIn = Math.max(trimIn, activity.startRatio * fileDur);
+    const clippedOut = Math.min(trimOut, activity.endRatio * fileDur);
+    if (clippedOut - clippedIn >= 0.2) {
+      srcIn = clippedIn;
+      srcOut = clippedOut;
+    }
+  }
+  const start = Math.max(0, (t.startTimeSec ?? 0) + (srcIn - trimIn) / rate);
+  const end = Math.max(start + 0.2, (t.startTimeSec ?? 0) + (srcOut - trimIn) / rate);
+  return { start, end };
 }
 
 const WaveBars = React.memo(function WaveBars({
@@ -1620,80 +1705,75 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
   const [linkCopied, setLinkCopied] = useState(false);
 
   // =========================================================================
-  // STUDIO LOCATORS & EXPORT RANGE
+  // EXPORT RANGE
+  // 'vocals': from the first audible vocal to just after the last (not the whole beat)
+  // 'selection': in/out the user dragged on the timeline
+  // 'full': entire backing beat
   // =========================================================================
-  // 'recorded': Auto-detects end of recorded vocals (exports only recorded song length)
-  // 'custom': User-positioned [R] Right Locator on timeline
-  // 'full': Full length of backing instrumental beat
-  const [exportRangeMode, setExportRangeMode] = useState<'recorded' | 'custom' | 'full'>('recorded');
-  const [customExportEndSeconds, setCustomExportEndSeconds] = useState<number | null>(null);
+  const [exportRangeMode, setExportRangeMode] = useState<'vocals' | 'selection' | 'full'>('vocals');
+  const [selectionIn, setSelectionIn] = useState<number | null>(null);
+  const [selectionOut, setSelectionOut] = useState<number | null>(null);
   const [isExportDialogOpen, setIsExportDialogOpen] = useState<boolean>(false);
-  const [isDraggingLocator, setIsDraggingLocator] = useState<boolean>(false);
+  const [activityRev, setActivityRev] = useState(0);
   const rulerRef = useRef<HTMLDivElement | null>(null);
-
-  // Calculate furthest recorded vocal end time across all takes (including punch-in / startTimeSec offset)
-  const maxRecordedVocalDuration = useMemo(() => {
-    const recorded = vocalTracks.filter((t) => t.vocalBlob !== null && t.durationSeconds > 0);
-    if (recorded.length === 0) return 0;
-    return Math.max(
-      ...recorded.map((t) => {
-        const start = Math.max(0, t.startTimeSec ?? 0);
-        const rate = Math.max(0.75, Math.min(1.25, t.playbackRate ?? 1.0));
-        const trimIn = Math.max(0, t.trimStartSec ?? 0);
-        const trimOut = Math.max(trimIn + 0.1, t.trimEndSec ?? t.durationSeconds);
-        return start + (trimOut - trimIn) / rate;
-      })
-    );
-  }, [vocalTracks]);
-
-  // Effective export length in seconds (locator [R] stop position)
-  const effectiveExportDuration = useMemo(() => {
-    const beatDuration = selectedTrack?.durationSeconds || 180;
-    if (exportRangeMode === 'recorded') {
-      return maxRecordedVocalDuration > 0 ? Math.min(beatDuration, maxRecordedVocalDuration) : beatDuration;
-    }
-    if (exportRangeMode === 'full') {
-      return beatDuration;
-    }
-    if (exportRangeMode === 'custom') {
-      if (customExportEndSeconds && customExportEndSeconds > 0) {
-        return Math.min(beatDuration, Math.max(1, customExportEndSeconds));
-      }
-      return maxRecordedVocalDuration > 0 ? Math.min(beatDuration, maxRecordedVocalDuration) : beatDuration;
-    }
-    return beatDuration;
-  }, [exportRangeMode, customExportEndSeconds, maxRecordedVocalDuration, selectedTrack?.durationSeconds]);
-
-  // Drag handler for interactive [R] Right Locator on the timeline ruler
-  const handleLocatorDrag = useCallback(
-    (clientX: number) => {
-      if (!rulerRef.current) return;
-      const rect = rulerRef.current.getBoundingClientRect();
-      const clickX = clientX - rect.left;
-      const ratio = Math.max(0.01, Math.min(1, clickX / rect.width));
-      const totalDuration = selectedTrack?.durationSeconds || 180;
-      const newSec = Math.max(1, Number((ratio * totalDuration).toFixed(1)));
-      setExportRangeMode('custom');
-      setCustomExportEndSeconds(newSec);
-    },
-    [selectedTrack?.durationSeconds]
-  );
+  const rangeDragRef = useRef<{
+    mode: 'in' | 'out' | 'create';
+    startX: number;
+    originSec: number;
+    moved: boolean;
+    baseIn: number;
+    baseOut: number;
+  } | null>(null);
 
   useEffect(() => {
-    if (!isDraggingLocator) return;
-    const onMouseMove = (e: MouseEvent) => {
-      handleLocatorDrag(e.clientX);
-    };
-    const onMouseUp = () => {
-      setIsDraggingLocator(false);
-    };
-    window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
+    const fn = () => setActivityRev((n) => n + 1);
+    activityListeners.add(fn);
     return () => {
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
+      activityListeners.delete(fn);
     };
-  }, [isDraggingLocator, handleLocatorDrag]);
+  }, []);
+
+  // Timeline span that actually contains vocals. Silence before the singer starts
+  // and after they stop is left out, including when record ran for the whole beat.
+  const vocalExportBounds = useMemo(() => {
+    const tracks = vocalTracks.filter((t) => t.vocalBlob);
+    let start = Infinity;
+    let end = 0;
+    for (const t of tracks) {
+      const bounds = trackExportBounds(t, t.vocalUrl ? activityCache.get(t.vocalUrl) ?? null : null);
+      if (!bounds) continue;
+      start = Math.min(start, bounds.start);
+      end = Math.max(end, bounds.end);
+    }
+    if (!Number.isFinite(start) || end <= start) return null;
+    const beatDur = selectedTrack?.durationSeconds || end;
+    const tail =
+      reverbAmount < 0.04 ? 0.35 : Math.min(1.8, Math.max(0.45, reverbDecay * 0.55));
+    return {
+      start: Math.max(0, start - 0.12),
+      end: Math.min(Math.max(beatDur, end), end + tail)
+    };
+  }, [vocalTracks, selectedTrack?.durationSeconds, activityRev, reverbAmount, reverbDecay]);
+
+  const exportRange = useMemo(() => {
+    const beatDur = Math.max(1, selectedTrack?.durationSeconds || vocalExportBounds?.end || 180);
+    const cap = Math.max(beatDur, vocalExportBounds?.end ?? 0);
+    if (exportRangeMode === 'full') return { start: 0, end: beatDur };
+    if (
+      exportRangeMode === 'selection' &&
+      selectionIn != null &&
+      selectionOut != null &&
+      selectionOut > selectionIn
+    ) {
+      const start = Math.max(0, Math.min(selectionIn, cap - 0.4));
+      const end = Math.max(start + 0.4, Math.min(selectionOut, cap));
+      return { start, end };
+    }
+    if (vocalExportBounds) return vocalExportBounds;
+    return { start: 0, end: beatDur };
+  }, [exportRangeMode, selectionIn, selectionOut, vocalExportBounds, selectedTrack?.durationSeconds]);
+
+  const effectiveExportDuration = exportRange.end - exportRange.start;
 
   // Audio Element Refs
   const beatAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -3704,6 +3784,7 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
         let finalStartTimeSec = Number(beatStart.toFixed(3));
         let finalPlaybackRate = 1.0;
         let finalBlob: Blob = rawBlob;
+        let recordedActivity: { startRatio: number; endRatio: number } | null = null;
         let updatedClips: StudioVocalClipSegment[] = [];
         let updatedUndoStack: StudioVocalUndoSnapshot[] = prevTrack.undoStack ? [...prevTrack.undoStack] : [];
 
@@ -3779,6 +3860,7 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
                   );
 
                 finalBlob = audioBufferToWav(mergedBuffer);
+                recordedActivity = measureVocalActivity(mergedBuffer);
                 finalStartTimeSec = mergedStartSec;
                 finalDurationSeconds = mergedDurationSec;
                 finalPlaybackRate = 1.0; // Both existing and new takes are time-aligned at 1.0x in the composite WAV
@@ -3835,6 +3917,7 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
                   updatedUndoStack = [...updatedUndoStack.slice(-6), undoSnapshot];
                 }
                 finalBlob = audioBufferToWav(newDecoded);
+                recordedActivity = measureVocalActivity(newDecoded);
                 finalDurationSeconds = trueSampleDuration;
                 finalStartTimeSec = Number(beatStart.toFixed(3));
                 finalPlaybackRate = autoCalibratedRate;
@@ -3856,6 +3939,10 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
         }
 
         const objectUrl = URL.createObjectURL(finalBlob);
+        if (recordedActivity) {
+          activityCache.set(objectUrl, recordedActivity);
+          notifyActivity();
+        }
 
         // Do not cache the buffer from the temporary decode context.
         // Mobile Safari plays those buffers back as silence once that context closes.
@@ -4125,9 +4212,8 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
     }
   };
 
-  // Render Full Multi-Track Master Mix WAV (Beat + Lead + All Backup Vocals with Pan & Gain)
-  // Honors export range (exports only recorded song length or custom [R] locator stop point)
-  const renderMasterMixBlob = async (exportLimitSeconds?: number): Promise<Blob> => {
+  // Render the master mix for the chosen timeline range (vocal span, user selection, or full beat).
+  const renderMasterMixBlob = async (rangeOverride?: { start: number; end: number }): Promise<Blob> => {
     if (!selectedTrack) {
       throw new Error('No backing beat selected');
     }
@@ -4158,10 +4244,11 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
 
     decodeCtx.close();
 
-    // 3. Render Offline Mix with active Gain, Stereo Pan, EQ, Auto-Tune & Compressor
-    // In DAWs, the export ends at the specified locator / recorded song length
-    const limit = exportLimitSeconds !== undefined ? exportLimitSeconds : effectiveExportDuration;
-    const targetDuration = Math.max(1, Math.min(beatAudioBuffer.duration, limit));
+    // 3. Render Offline Mix with active Gain, Stereo Pan, EQ, Auto-Tune & Compressor.
+    // The bounce is a slice of the song: [rangeStart, rangeEnd], not always from 0:00.
+    const rangeStart = Math.max(0, rangeOverride?.start ?? exportRange.start);
+    const rangeEnd = Math.max(rangeStart + 0.25, rangeOverride?.end ?? exportRange.end);
+    const targetDuration = rangeEnd - rangeStart;
 
     const offlineCtx = new OfflineAudioContext(2, Math.ceil(targetDuration * 44100), 44100);
 
@@ -4190,7 +4277,11 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
       beatSource.connect(beatGain);
       beatGain.connect(masterGain);
     }
-    beatSource.start(0);
+    const beatOffset = Math.min(rangeStart, Math.max(0, beatAudioBuffer.duration - 0.05));
+    const beatPlayDur = Math.max(0, Math.min(targetDuration, beatAudioBuffer.duration - beatOffset));
+    if (beatPlayDur > 0.02) {
+      beatSource.start(0, beatOffset, beatPlayDur);
+    }
 
     // Vocal Submix Bus
     const vocalBus = offlineCtx.createGain();
@@ -4313,19 +4404,34 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
     offlineComp.connect(offlineMakeup);
     offlineMakeup.connect(masterGain);
 
-    // Add Every Vocal Track (Lead + Backup 1 + Backup 2...)
+    // Add Every Vocal Track (Lead + Backup 1 + Backup 2...) that overlaps the export range
     for (const item of decodedVocalBuffers) {
       const { track, buffer } = item;
+      const rate = Math.max(0.75, Math.min(1.25, track.playbackRate ?? 1.0));
+      const offsetSeconds = (track.latencyOffsetMs !== undefined ? track.latencyOffsetMs : globalLatencyMs) / 1000;
+      const trimIn = Math.max(0, track.trimStartSec ?? 0);
+      const trimOut = Math.min(buffer.duration, Math.max(trimIn + 0.1, track.trimEndSec ?? buffer.duration));
+      const clipTimelineStart = (track.startTimeSec ?? 0) - offsetSeconds;
+      const clipTimelineEnd = clipTimelineStart + (trimOut - trimIn) / rate;
+      if (clipTimelineEnd <= rangeStart + 0.02 || clipTimelineStart >= rangeEnd - 0.02) {
+        continue;
+      }
+      const playStart = Math.max(clipTimelineStart, rangeStart);
+      const playEnd = Math.min(clipTimelineEnd, rangeEnd);
+      const startWhen = Math.max(0, playStart - rangeStart);
+      const startOffset = Math.min(
+        buffer.duration - 0.02,
+        Math.max(0, trimIn + (playStart - clipTimelineStart) * rate)
+      );
+      const sourceDuration = Math.max(0.02, Math.min(trimOut - startOffset, (playEnd - playStart) * rate));
+
       const vSource = offlineCtx.createBufferSource();
       vSource.buffer = buffer;
 
-      // Track Volume Gain
       const vGain = offlineCtx.createGain();
       vGain.gain.value = track.isMuted ? 0 : track.volume;
-
       vSource.connect(vGain);
 
-      // Stereo Panner (-1.0 to +1.0)
       if (typeof offlineCtx.createStereoPanner === 'function') {
         try {
           const panner = offlineCtx.createStereoPanner();
@@ -4339,17 +4445,7 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
         vGain.connect(vocalBus);
       }
 
-      // Honor Trim Start/End, Timeline Move Position (startTimeSec), Speed (playbackRate), and Latency Offset
-      const rate = Math.max(0.75, Math.min(1.25, track.playbackRate ?? 1.0));
       vSource.playbackRate.value = rate;
-      const offsetSeconds = (track.latencyOffsetMs !== undefined ? track.latencyOffsetMs : globalLatencyMs) / 1000;
-      const trimIn = Math.max(0, track.trimStartSec ?? 0);
-      const trimOut = Math.min(buffer.duration, Math.max(trimIn + 0.1, track.trimEndSec ?? buffer.duration));
-      const clipTimelineStart = (track.startTimeSec ?? 0) - offsetSeconds;
-      const startWhen = Math.max(0, clipTimelineStart);
-      const earlyCutSec = clipTimelineStart < 0 ? Math.abs(clipTimelineStart) * rate : 0;
-      const startOffset = Math.min(buffer.duration - 0.05, trimIn + earlyCutSec);
-      const sourceDuration = Math.max(0.05, trimOut - startOffset);
       vSource.start(startWhen, startOffset, sourceDuration);
     }
 
@@ -4368,10 +4464,14 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
 
     setIsExportingWav(true);
     try {
-      const renderDuration = durationOverride !== undefined ? durationOverride : effectiveExportDuration;
-      const mixedBlob = await renderMasterMixBlob(renderDuration);
+      const range =
+        durationOverride !== undefined
+          ? { start: 0, end: durationOverride }
+          : { start: exportRange.start, end: exportRange.end };
+      const renderDuration = Math.max(0.25, range.end - range.start);
+      const mixedBlob = await renderMasterMixBlob(range);
       const safeProject = projectTitle.replace(/[^a-zA-Z0-9_\-]/g, '_');
-      const filename = `Caution_RecordStudio_${safeProject}_MasterMix_${Math.round(renderDuration)}s.wav`;
+      const filename = `Caution_RecordStudio_${safeProject}_MasterMix_${Math.floor(range.start)}s-${Math.ceil(range.end)}s.wav`;
 
       const url = URL.createObjectURL(mixedBlob);
       const link = document.createElement('a');
@@ -4410,7 +4510,7 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
       // 1. Render Full Master Mix WAV (using active export length)
       let masterBlob: Blob | null = null;
       try {
-        masterBlob = await renderMasterMixBlob(effectiveExportDuration);
+        masterBlob = await renderMasterMixBlob(exportRange);
       } catch (mixErr) {
         console.warn('Could not render master mix, uploading individual stems:', mixErr);
       }
@@ -4441,6 +4541,8 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
           lowCut: lowCutEnabled,
           beatVolume,
           masterVolume,
+          exportStartSeconds: exportRange.start,
+          exportEndSeconds: exportRange.end,
           exportDurationSeconds: effectiveExportDuration
         })
       );
@@ -5267,6 +5369,55 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
     handleArmTrack('trk_lead');
   };
 
+  const shortTc = (totalSecs: number) => {
+    const safe = Math.max(0, totalSecs);
+    const mins = Math.floor(safe / 60);
+    const secs = Math.floor(safe % 60);
+    return `${mins}:${secs.toString().padStart(2, '0')}`;
+  };
+
+  const secondsFromLaneX = (clientX: number, lane: HTMLElement) => {
+    const rect = lane.getBoundingClientRect();
+    const ratio = rect.width > 0 ? (clientX - rect.left) / rect.width : 0;
+    return Math.max(0, Math.min(studioViewSpan, ratio * studioViewSpan));
+  };
+
+  const commitExportSelection = (start: number, end: number) => {
+    const cap = Math.max(studioBeatSec, vocalExportBounds?.end ?? 0, end, start + 0.4);
+    const a = Math.max(0, Math.min(start, cap - 0.4));
+    const b = Math.max(a + 0.4, Math.min(Math.max(start, end), cap));
+    setExportRangeMode('selection');
+    setSelectionIn(Number(a.toFixed(2)));
+    setSelectionOut(Number(b.toFixed(2)));
+  };
+
+  const seekStudioTo = (sec: number) => {
+    const seekTime = Math.max(0, Math.min(studioViewSpan, sec));
+    setPlayheadTime(seekTime);
+    if (beatAudioRef.current) beatAudioRef.current.currentTime = seekTime;
+    if (isPlaying) startVocalBuffersPlayback(seekTime);
+    else stopVocalBuffersPlayback();
+  };
+
+  const useVocalExportRange = () => {
+    setExportRangeMode('vocals');
+  };
+
+  const useFullExportRange = () => {
+    setExportRangeMode('full');
+  };
+
+  const useSelectionExportRange = () => {
+    if (selectionIn == null || selectionOut == null) {
+      const seed = vocalExportBounds ?? { start: 0, end: studioBeatSec };
+      setSelectionIn(Number(seed.start.toFixed(2)));
+      setSelectionOut(Number(seed.end.toFixed(2)));
+    }
+    setExportRangeMode('selection');
+  };
+
+  const exportInPct = (exportRange.start / studioViewSpan) * 100;
+  const exportOutPct = (exportRange.end / studioViewSpan) * 100;
 
   return (
     <div
@@ -5543,6 +5694,11 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
             <button
               type="button"
               onClick={() => setIsExportDialogOpen(true)}
+              title={
+                hasAnyTake
+                  ? `Export ${shortTc(exportRange.start)}–${shortTc(exportRange.end)}`
+                  : 'Export mix'
+              }
               className="h-8 sm:h-11 px-2.5 sm:px-4 rounded-xl bg-[#f5f3ef] hover:bg-white text-black text-[11px] sm:text-[13px] font-semibold flex items-center gap-1.5 sm:gap-2 transition-colors shrink-0"
             >
               <Upload className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
@@ -5686,7 +5842,43 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
                 <ZoomIn className="h-3.5 w-3.5" />
               </button>
             </div>
-            <div className="relative flex-1 cursor-pointer" onClick={handleStudioSeek}>
+            <div
+              ref={rulerRef}
+              title="Drag across the ruler to choose what to export. Click to move the playhead."
+              className={`relative flex-1 ${hasAnyTake ? 'cursor-crosshair' : 'cursor-pointer'}`}
+              onPointerDown={(e) => {
+                if (isRecording || e.button !== 0) return;
+                const sec = secondsFromLaneX(e.clientX, e.currentTarget);
+                rangeDragRef.current = {
+                  mode: 'create',
+                  startX: e.clientX,
+                  originSec: sec,
+                  moved: false,
+                  baseIn: exportRange.start,
+                  baseOut: exportRange.end
+                };
+                e.currentTarget.setPointerCapture(e.pointerId);
+              }}
+              onPointerMove={(e) => {
+                const drag = rangeDragRef.current;
+                if (!drag || drag.mode !== 'create') return;
+                if (Math.abs(e.clientX - drag.startX) < 8) return;
+                drag.moved = true;
+                const sec = secondsFromLaneX(e.clientX, e.currentTarget);
+                commitExportSelection(Math.min(drag.originSec, sec), Math.max(drag.originSec, sec));
+              }}
+              onPointerUp={(e) => {
+                const drag = rangeDragRef.current;
+                if (!drag || drag.mode !== 'create') return;
+                rangeDragRef.current = null;
+                if (!drag.moved && !isRecording) {
+                  seekStudioTo(secondsFromLaneX(e.clientX, e.currentTarget));
+                }
+              }}
+              onPointerCancel={() => {
+                if (rangeDragRef.current?.mode === 'create') rangeDragRef.current = null;
+              }}
+            >
               {studioBars.map((b) => (
                 <span
                   key={b}
@@ -5957,6 +6149,88 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
                 className="absolute top-0 bottom-0 w-[1.5px] bg-[#ff5a36] shadow-[0_0_8px_rgba(255,90,54,0.7)]"
                 style={{ left: `${studioPlayheadPct}%` }}
               />
+            )}
+            {hasAnyTake && (
+              <>
+                {exportInPct > 0.4 && (
+                  <div
+                    className="absolute top-8 bottom-0 bg-black/50 pointer-events-none"
+                    style={{ left: 0, width: `${Math.min(100, exportInPct)}%` }}
+                  />
+                )}
+                {exportOutPct < 99.6 && (
+                  <div
+                    className="absolute top-8 bottom-0 bg-black/50 pointer-events-none"
+                    style={{ left: `${Math.max(0, exportOutPct)}%`, right: 0 }}
+                  />
+                )}
+                <div
+                  className="absolute top-0 bottom-0 border-x-2 border-[#e8b15a] pointer-events-none"
+                  style={{
+                    left: `${exportInPct}%`,
+                    width: `${Math.max(0.6, exportOutPct - exportInPct)}%`
+                  }}
+                />
+                <button
+                  type="button"
+                  title={
+                    exportRangeMode === 'selection'
+                      ? 'Snap the export back to where the vocals start and stop'
+                      : exportRangeMode === 'full'
+                      ? 'Exporting the full beat. Drag the edges to choose a section.'
+                      : 'Exporting where the vocals are. Drag the edges to choose a different section.'
+                  }
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    useVocalExportRange();
+                  }}
+                  className="absolute top-1 z-30 h-5 px-1.5 rounded bg-[#e8b15a] text-black text-[10px] font-semibold leading-none pointer-events-auto whitespace-nowrap"
+                  style={{ left: `${Math.max(0, Math.min(exportInPct, 78)) + 0.6}%` }}
+                >
+                  {exportRangeMode === 'full' ? 'Full' : exportRangeMode === 'selection' ? 'Range' : 'Vocals'}{' '}
+                  {shortTc(exportRange.start)}–{shortTc(exportRange.end)}
+                </button>
+                {(['in', 'out'] as const).map((edge) => {
+                  const pct = edge === 'in' ? exportInPct : exportOutPct;
+                  if (pct < -2 || pct > 102) return null;
+                  return (
+                    <div
+                      key={edge}
+                      title={edge === 'in' ? 'Drag to set where the export starts' : 'Drag to set where the export ends'}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        e.preventDefault();
+                        rangeDragRef.current = {
+                          mode: edge,
+                          startX: e.clientX,
+                          originSec: edge === 'in' ? exportRange.start : exportRange.end,
+                          moved: true,
+                          baseIn: exportRange.start,
+                          baseOut: exportRange.end
+                        };
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                      }}
+                      onPointerMove={(e) => {
+                        const drag = rangeDragRef.current;
+                        if (!drag || drag.mode !== edge || !rulerRef.current) return;
+                        const sec = secondsFromLaneX(e.clientX, rulerRef.current);
+                        if (edge === 'in') commitExportSelection(Math.min(sec, drag.baseOut - 0.4), drag.baseOut);
+                        else commitExportSelection(drag.baseIn, Math.max(sec, drag.baseIn + 0.4));
+                      }}
+                      onPointerUp={() => {
+                        if (rangeDragRef.current?.mode === edge) rangeDragRef.current = null;
+                      }}
+                      onPointerCancel={() => {
+                        if (rangeDragRef.current?.mode === edge) rangeDragRef.current = null;
+                      }}
+                      className="absolute top-0 bottom-0 z-30 w-4 -ml-2 cursor-ew-resize pointer-events-auto touch-none flex justify-center"
+                      style={{ left: `${pct}%` }}
+                    >
+                      <span className="w-[3px] h-full bg-[#e8b15a] shadow-[0_0_8px_rgba(232,177,90,0.85)]" />
+                    </div>
+                  );
+                })}
+              </>
             )}
           </div>
         </div>
@@ -7298,16 +7572,33 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
                 {/* 3. Export Range & Master Bounce */}
                 <div className="rounded-lg bg-[#121317] border border-[#22242c] px-2 py-1 flex items-center justify-between gap-1 overflow-hidden">
                   <div className="flex items-center gap-0.5 bg-[#191a20] p-0.5 rounded shrink-0">
-                    {(['recorded', 'full'] as const).map((rng) => (
+                    {(
+                      [
+                        ['vocals', 'Vox'],
+                        ['selection', 'Range'],
+                        ['full', 'Full']
+                      ] as const
+                    ).map(([rng, label]) => (
                       <button
                         key={rng}
                         type="button"
-                        onClick={() => setExportRangeMode(rng)}
-                        className={`px-1.5 h-4 rounded text-[8.5px] font-semibold capitalize whitespace-nowrap ${
+                        title={
+                          rng === 'vocals'
+                            ? 'Export from where the vocals start to where they stop'
+                            : rng === 'selection'
+                            ? 'Export the range selected on the timeline'
+                            : 'Export the entire beat'
+                        }
+                        onClick={() => {
+                          if (rng === 'vocals') useVocalExportRange();
+                          else if (rng === 'selection') useSelectionExportRange();
+                          else useFullExportRange();
+                        }}
+                        className={`px-1.5 h-4 rounded text-[8.5px] font-semibold whitespace-nowrap ${
                           exportRangeMode === rng ? 'bg-[#2c2e38] text-white' : 'text-[#757983] hover:text-white'
                         }`}
                       >
-                        {rng === 'recorded' ? 'Rec' : 'Full'}
+                        {label}
                       </button>
                     ))}
                   </div>
@@ -7541,10 +7832,43 @@ export const UserRecordStudioModal: React.FC<UserRecordStudioModalProps> = ({
             </div>
 
             <p className="text-xs text-[#8b8f98]">
-              Bounce a stereo WAV of this mix.
+              {hasAnyTake
+                ? 'The bounce uses the highlighted section on the timeline. Drag its edges to export a different part, or snap it to the vocals.'
+                : 'Record a vocal, then choose the section to bounce. The whole beat is not exported unless you ask for it.'}
             </p>
 
+            <div className="grid grid-cols-3 gap-1 p-0.5 rounded-md bg-[#111214] border border-[#2a2d34]">
+              {(
+                [
+                  ['vocals', 'Vocals'],
+                  ['selection', 'Selection'],
+                  ['full', 'Full song']
+                ] as const
+              ).map(([rng, label]) => (
+                <button
+                  key={rng}
+                  type="button"
+                  onClick={() => {
+                    if (rng === 'vocals') useVocalExportRange();
+                    else if (rng === 'selection') useSelectionExportRange();
+                    else useFullExportRange();
+                  }}
+                  className={`h-8 rounded text-[11px] font-semibold ${
+                    exportRangeMode === rng ? 'bg-[#e8b15a] text-black' : 'text-[#9a9ea8] hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
             <div className="p-3 rounded-md bg-[#111214] border border-[#2a2d34] space-y-1 text-[11px]">
+              <div className="flex justify-between text-gray-400 gap-3">
+                <span>RANGE:</span>
+                <span className="text-[#e8b15a] font-bold text-right">
+                  {shortTc(exportRange.start)} – {shortTc(exportRange.end)} · {Math.round(effectiveExportDuration)}s
+                </span>
+              </div>
               <div className="flex justify-between text-gray-400">
                 <span>FORMAT:</span>
                 <span className="text-white font-bold">16-Bit PCM WAV · 44.1kHz Stereo</span>

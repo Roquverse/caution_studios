@@ -623,7 +623,7 @@ export default function BeatUploadPage() {
                     </span>
                   </div>
                   <span className="text-xs text-emerald-300 font-medium block mt-1">
-                    Earn ₦30,000 per 10k downloads &amp; support upcoming talent
+                    Earn ₦30,000 per 1,000 downloads &amp; support upcoming talent
                   </span>
                   <p className="text-[11px] text-zinc-300 block mt-1.5 leading-relaxed">
                     This beat will be available for <strong>100% Free Download</strong> on Caution Studio so artists can record demos, rehearse, and create songs in the Studio.
@@ -635,7 +635,7 @@ export default function BeatUploadPage() {
                     </div>
                     <div className="flex items-center gap-1.5">
                       <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-                      <span>₦30,000 producer royalty payout per 10,000 downloads</span>
+                      <span>₦30,000 producer royalty payout per 1,000 downloads</span>
                     </div>
                     <div className="flex items-center gap-1.5">
                       <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />

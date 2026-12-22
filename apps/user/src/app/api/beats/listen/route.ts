@@ -50,7 +50,7 @@ export async function POST(req: NextRequest) {
         if (monthRow) {
           const newQualifying = (Number(monthRow.qualifying_downloads) || 0) + 1;
           const currentMilestones = Number(monthRow.milestones_reached) || 0;
-          const newMilestones = Math.floor(newQualifying / 10000);
+          const newMilestones = Math.floor(newQualifying / 1000);
           const newReward = newMilestones * 30000;
 
           await supabase
@@ -62,7 +62,7 @@ export async function POST(req: NextRequest) {
             })
             .eq('id', monthRow.id);
 
-          // If a new 10,000 download milestone was reached this month, credit producer profile
+          // If a new 1,000 download milestone was reached this month, credit producer profile
           if (newMilestones > currentMilestones) {
             const addedReward = (newMilestones - currentMilestones) * 30000;
             const { data: prodProfile } = await supabase

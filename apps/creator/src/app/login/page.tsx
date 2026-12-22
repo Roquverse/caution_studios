@@ -6,6 +6,35 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { supabase } from '../../lib/supabaseClient';
 import { Eye, EyeOff, AlertCircle, CheckCircle2, Loader2, Sparkles, ArrowRight } from 'lucide-react';
 
+type RoleProfile = { primary_role?: string | null; roles?: string[] | null } | null;
+
+function canAccessCreatorPortal(profile: RoleProfile, meta: any): boolean {
+  const roles = Array.isArray(profile?.roles) ? profile.roles.map((r) => String(r).toLowerCase()) : [];
+  const primary = String(profile?.primary_role || '').toLowerCase();
+  if (primary === 'admin' || roles.includes('admin')) return true;
+  if (primary === 'producer' || roles.includes('producer')) return true;
+  if (profile) return false;
+  const metaPrimary = String(meta?.primary_role || meta?.role || '').toLowerCase();
+  const metaRoles: string[] = Array.isArray(meta?.roles) ? meta.roles.map((r: any) => String(r).toLowerCase()) : [];
+  return metaPrimary === 'producer' || metaPrimary === 'admin' || metaRoles.includes('producer') || metaRoles.includes('admin');
+}
+
+function artistAppUrl(): string {
+  if (process.env.NEXT_PUBLIC_USER_URL) return process.env.NEXT_PUBLIC_USER_URL;
+  if (typeof window !== 'undefined' && window.location.hostname.includes('cautionstudioz.com')) {
+    return 'https://app.cautionstudioz.com';
+  }
+  return 'http://localhost:3002';
+}
+
+function clearSharedAuthCookies() {
+  if (typeof document === 'undefined') return;
+  const isProd = window.location.hostname.includes('cautionstudioz.com');
+  const domainStr = isProd ? '; domain=.cautionstudioz.com' : '';
+  document.cookie = `sb-token=; path=/; max-age=0${domainStr}`;
+  document.cookie = `sb-refresh=; path=/; max-age=0${domainStr}`;
+}
+
 function CreatorLoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -60,35 +89,15 @@ function CreatorLoginForm() {
         }
 
         if (session?.user) {
-          // Verify user role
-          const meta = session.user.user_metadata || {};
-          const primaryRole = meta.primary_role || meta.role;
-          const userRoles: string[] = Array.isArray(meta.roles) ? meta.roles : (primaryRole ? [primaryRole] : []);
-          const isAllowed =
-            primaryRole === 'producer' ||
-            userRoles.includes('producer') ||
-            primaryRole === 'admin' ||
-            userRoles.includes('admin') ||
-            session.user.email?.toLowerCase().includes('admin') ||
-            session.user.email?.toLowerCase().includes('producer');
+          const { data: profile } = await supabase
+            .from('profiles')
+            .select('primary_role, roles')
+            .eq('id', session.user.id)
+            .maybeSingle();
 
-          if (!isAllowed) {
-            // Check profiles table in DB
-            const { data: profile } = await supabase
-              .from('profiles')
-              .select('roles')
-              .eq('id', session.user.id)
-              .single();
-
-            const isDbAllowed =
-              (profile?.roles && (profile.roles.includes('producer') || profile.roles.includes('admin')));
-
-            if (!isDbAllowed) {
-              await supabase.auth.signOut();
-              setErrorMsg('Access Denied: Creator Studio is reserved for Music Producers. Artists cannot access the creator portal.');
-              setCheckingExisting(false);
-              return;
-            }
+          if (!canAccessCreatorPortal(profile, session.user.user_metadata)) {
+            window.location.replace(artistAppUrl());
+            return;
           }
 
           router.replace('/');
@@ -134,38 +143,16 @@ function CreatorLoginForm() {
         document.cookie = `sb-refresh=${data.session.refresh_token}; path=/; max-age=604800; SameSite=Lax${domainStr}`;
       }
 
-      // Verify that user is not an Artist trying to enter Creator Studio
-      const userMeta = data.user.user_metadata || {};
-      const primaryRole = userMeta.primary_role || userMeta.role;
-      const userRoles: string[] = Array.isArray(userMeta.roles) ? userMeta.roles : (primaryRole ? [primaryRole] : []);
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('primary_role, roles')
+        .eq('id', data.user.id)
+        .maybeSingle();
 
-      let isAllowed =
-        primaryRole === 'producer' ||
-        userRoles.includes('producer') ||
-        primaryRole === 'admin' ||
-        userRoles.includes('admin') ||
-        cleanEmail.includes('admin') ||
-        cleanEmail.includes('producer');
-
-      if (!isAllowed) {
-        const { data: profile } = await supabase
-          .from('profiles')
-          .select('roles')
-          .eq('id', data.user.id)
-          .single();
-
-        if (profile) {
-          if (
-            profile.roles && (profile.roles.includes('producer') || profile.roles.includes('admin'))
-          ) {
-            isAllowed = true;
-          }
-        }
-      }
-
-      if (!isAllowed) {
+      if (!canAccessCreatorPortal(profile, data.user.user_metadata)) {
+        clearSharedAuthCookies();
         await supabase.auth.signOut();
-        setErrorMsg('Access Denied: Creator Studio is exclusively for registered Music Producers. Artist accounts cannot access the creator portal.');
+        setErrorMsg('Artist accounts cannot sign in here. Creator Studio is for producer accounts. Use the app to sign in as an artist.');
         setLoading(false);
         return;
       }
